@@ -1,10 +1,5 @@
 # Changelog
 
-## [1.1.6] — 2026-12-02
-
-### Removed
-- The Proxy-Seller sponsor card, URL table banner and README section are gone now that the sponsorship has ended.
-
 ## [1.1.5] — 2026-11-07
 
 ### Changed
@@ -76,7 +71,6 @@
 ## [1.1.2] — 2026-10-29
 
 ### Added
-- Proxy-Seller sponsor card in Settings → Network with a proxy setup guide and a 15% promo code, plus a banner in the empty URL table.
 - Inlinks and outlinks now show where a redirecting link finally lands, in a new Final Target column (thanks @danzerzine).
 - Opening a project saved by an older version now upgrades it in the background with a progress bar instead of freezing the window.
 - Bot challenge pages served with HTTP 200, such as "One moment, please...", are reported as blocked instead of as indexable pages.

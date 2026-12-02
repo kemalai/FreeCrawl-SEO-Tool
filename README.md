@@ -11,13 +11,11 @@
 [![Stars](https://img.shields.io/github/stars/kemalai/FreeCrawl-SEO-Tool?style=for-the-badge&color=yellow)](https://github.com/kemalai/FreeCrawl-SEO-Tool/stargazers)
 [![Last Commit](https://img.shields.io/github/last-commit/kemalai/FreeCrawl-SEO-Tool?style=for-the-badge&color=green)](https://github.com/kemalai/FreeCrawl-SEO-Tool/commits/main)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey?style=for-the-badge)](#-download)
-[![Support on Patreon](https://img.shields.io/badge/Patreon-support-f96854?style=for-the-badge&logo=patreon&logoColor=white)](https://www.patreon.com/kemalacar)
 
 **[🌐 Website](https://freecrawl.net/)** ·
 **[📦 Download](https://github.com/kemalai/FreeCrawl-SEO-Tool/releases/latest)** ·
 **[🐛 Report Bug](https://github.com/kemalai/FreeCrawl-SEO-Tool/issues)** ·
-**[📝 Changelog](CHANGELOG.md)** ·
-**[❤️ Support on Patreon](https://www.patreon.com/kemalacar)**
+**[📝 Changelog](CHANGELOG.md)**
 
 <br />
 
@@ -482,7 +480,6 @@ graph LR
 | 💡 **Have a feature idea?** | [Start a discussion](https://github.com/kemalai/FreeCrawl-SEO-Tool/issues) |
 | 📦 **Want the prebuilt app?** | [Download a release](https://github.com/kemalai/FreeCrawl-SEO-Tool/releases/latest) |
 | 🌐 **Project website** | [freecrawl.net](https://freecrawl.net/) |
-| ❤️ **Like the tool?** | [Support development on Patreon](https://www.patreon.com/kemalacar) |
 
 </div>
 
