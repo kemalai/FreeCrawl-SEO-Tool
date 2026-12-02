@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.1.7] — 2026-12-02
+
+### Added
+- Rows can be marked with one of seven colors from the right-click menu, so pages already worked on stay recognizable after a re-crawl.
+- Rows can carry a note, written from the right-click menu or URL Details and shown in a new Note column.
+- Marks and notes are saved with the project, kept across re-crawls, and can be sorted, filtered in Advanced Table Search and exported.
+
+### Changed
+- Clear now says how many marked or noted rows will be deleted before it empties the project.
+
+### Fixed
+- Table search and Advanced Table Search now ignore letter case in non-English text such as Turkish, Cyrillic and accented letters.
+- Advanced Table Search now picks Indexability and Indexability Status from a list, so the filter works in every interface language.
+- Searching for readable text now finds URLs that are stored percent-encoded.
+- Settings search now finds options by words typed in the interface language.
+
 ## [1.1.5] — 2026-11-07
 
 ### Changed
