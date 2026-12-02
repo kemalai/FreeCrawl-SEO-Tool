@@ -2434,21 +2434,6 @@
     "upgradingNote": "Dit gebeurt maar één keer, voor projecten die met een eerdere versie zijn opgeslagen. Het project opent zodra dit klaar is.",
     "step": "Stap {{step}} van {{steps}}"
   },
-  "sponsor": {
-    "needProxy": "Een proxy nodig?",
-    "sponsored": "Gesponsord",
-    "proxySellerTagline": "Residentiële, mobiele, ISP- en datacenterproxy's met ondersteuning voor HTTP(S) en SOCKS5.",
-    "promo": "{{discount}}% korting met code {{code}}",
-    "copyCode": "Code kopiëren",
-    "copied": "Gekopieerd",
-    "visit": "{{name}} bezoeken",
-    "setupTitle": "Zo stel je het in",
-    "setupOrder": "Bestel een proxy. De bestelmail en je Proxy-Seller-dashboard tonen het IP, de login, het wachtwoord en de HTTP- en SOCKS5-poorten.",
-    "setupPaste": "Voer het in het veld Proxy-URL hieronder in, in een van deze vormen:",
-    "setupResidential": "Maak voor residentiële proxy's eerst een lijst aan in het dashboard (land, rotatie) en gebruik de verbindingsgegevens die daar staan.",
-    "setupJsRender": "Gebruik met JavaScript-rendering aan de HTTP-vorm: de browser kan geen SOCKS5-proxy gebruiken die een wachtwoord vereist.",
-    "hide": "Verbergen"
-  },
   "rateLimitNotice": {
     "title": "De site beperkt de crawl",
     "body_one": "De server beantwoordde {{count}} verzoek met 429 (Too Many Requests) of 503 (Service Unavailable). Adaptieve snelheid staat uit, dus de crawl houdt zijn vaste tempo aan en er kunnen meer pagina's mislukken.",
