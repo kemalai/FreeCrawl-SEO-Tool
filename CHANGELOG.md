@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.1.6] — 2026-12-02
+
+### Removed
+- The Proxy-Seller sponsor card, URL table banner and README section are gone now that the sponsorship has ended.
+
 ## [1.1.5] — 2026-11-07
 
 ### Changed
