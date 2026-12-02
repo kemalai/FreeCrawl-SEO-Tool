@@ -727,4 +727,10 @@ export const TR_INFO_TIPS: Record<string, string> = {
     "Bu CSS seçicilerinden biriyle eşleşen herhangi bir öğenin içindeki bağlantılar kaydedilir ama takip edilmez — sayfaların kendisini hariç tutmadan facet filtrelerinin ya da mega menünün taramayı doldurmasını önlemenin yolu. Geçersiz bir seçici yok sayılır.",
   ["The name every export's save dialog suggests. Tokens are filled in when you export: {report} = what is exported, {date} / {time} / {datetime} = now, {domain} = the crawled site, {project} = the project name. Characters that are not allowed in file names are replaced with a dash."]:
     "Her dışa aktarmanın kaydetme penceresinin önerdiği ad. Token'lar dışa aktarırken doldurulur: {report} = dışa aktarılan şey, {date} / {time} / {datetime} = şu an, {domain} = taranan site, {project} = proje adı. Dosya adında kullanılamayan karakterler tire ile değiştirilir.",
+  ["The color you marked this row with from the right-click menu or the URL Details panel. It is your own marker, not crawl data: crawling the site again keeps it."]:
+    "Bu satırı sağ tık menüsünden veya URL Detayları panelinden işaretlediğiniz renk. Tarama verisi değil, sizin işaretinizdir: siteyi yeniden taramak onu korur.",
+  ["Your own note on this row, written from the right-click menu or the URL Details panel. Crawling the site again keeps it."]:
+    "Bu satır için sağ tık menüsünden veya URL Detayları panelinden yazdığınız not. Siteyi yeniden taramak onu korur.",
+  ["Title rewritten, waiting for the developer"]:
+    "Başlık yeniden yazıldı, geliştirici bekleniyor",
 };

@@ -103,6 +103,7 @@ export const KO_LABELS: Record<string, string> = {
   Redirected: '리다이렉트됨',
   'Client Error': '클라이언트 오류',
   'Server Error': '서버 오류',
+  'Skipped (private address)': '건너뜀 (사설 주소)',
 
   // Analytics detail panel
   Clicks: '클릭수',
@@ -825,4 +826,15 @@ export const KO_LABELS: Record<string, string> = {
   "Link Crawlability": "링크 크롤링 가능 여부",
   "Crawlable": "크롤링 가능",
   "Uncrawlable": "크롤링 불가",
+  // Row colour marks and notes (grid right-click menu)
+  "Mark": "표시",
+  "Note": "메모",
+  "Red": "빨강",
+  "Orange": "주황",
+  "Yellow": "노랑",
+  "Green": "초록",
+  "Blue": "파랑",
+  "Purple": "보라",
+  "Gray": "회색",
+  "No color": "색 없음",
 };

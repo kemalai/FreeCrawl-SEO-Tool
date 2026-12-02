@@ -727,4 +727,10 @@ export const RU_INFO_TIPS: Record<string, string> = {
     "Ссылки внутри любого элемента, подходящего под один из этих CSS-селекторов, записываются, но по ним не переходят — так фасетные фильтры или мегаменю не захлёстывают обход, а сами страницы не исключаются. Недопустимый селектор игнорируется.",
   ["The name every export's save dialog suggests. Tokens are filled in when you export: {report} = what is exported, {date} / {time} / {datetime} = now, {domain} = the crawled site, {project} = the project name. Characters that are not allowed in file names are replaced with a dash."]:
     "Имя, которое предлагает окно сохранения каждого экспорта. Токены подставляются при экспорте: {report} — что экспортируется, {date} / {time} / {datetime} — текущий момент, {domain} — сканируемый сайт, {project} — имя проекта. Символы, недопустимые в именах файлов, заменяются дефисом.",
+  ["The color you marked this row with from the right-click menu or the URL Details panel. It is your own marker, not crawl data: crawling the site again keeps it."]:
+    "Цвет, которым вы пометили эту строку через контекстное меню или панель «Детали URL». Это ваша собственная метка, а не данные обхода: повторный обход сайта её сохраняет.",
+  ["Your own note on this row, written from the right-click menu or the URL Details panel. Crawling the site again keeps it."]:
+    "Ваша заметка к этой строке, написанная через контекстное меню или панель «Детали URL». Повторный обход сайта её сохраняет.",
+  ["Title rewritten, waiting for the developer"]:
+    "Заголовок переписан, ждём разработчика",
 };

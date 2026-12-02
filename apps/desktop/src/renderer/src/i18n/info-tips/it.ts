@@ -729,4 +729,10 @@ export const IT_INFO_TIPS: Record<string, string> = {
     "I link all'interno di qualsiasi elemento che corrisponde a uno di questi selettori CSS vengono registrati ma non seguiti: il modo per evitare che filtri a faccette o un mega-menu inondino la scansione senza escludere le pagine stesse. Un selettore non valido viene ignorato.",
   ["The name every export's save dialog suggests. Tokens are filled in when you export: {report} = what is exported, {date} / {time} / {datetime} = now, {domain} = the crawled site, {project} = the project name. Characters that are not allowed in file names are replaced with a dash."]:
     "Il nome proposto dalla finestra di salvataggio di ogni esportazione. I token vengono compilati all'esportazione: {report} = ciò che si esporta, {date} / {time} / {datetime} = adesso, {domain} = il sito scansionato, {project} = il nome del progetto. I caratteri non ammessi nei nomi file vengono sostituiti da un trattino.",
+  ["The color you marked this row with from the right-click menu or the URL Details panel. It is your own marker, not crawl data: crawling the site again keeps it."]:
+    "Il colore con cui hai contrassegnato questa riga dal menu contestuale o dal pannello Dettagli dell’URL. È un tuo contrassegno, non un dato della scansione: una nuova scansione del sito lo conserva.",
+  ["Your own note on this row, written from the right-click menu or the URL Details panel. Crawling the site again keeps it."]:
+    "La tua nota su questa riga, scritta dal menu contestuale o dal pannello Dettagli dell’URL. Una nuova scansione del sito la conserva.",
+  ["Title rewritten, waiting for the developer"]:
+    "Titolo riscritto, in attesa dello sviluppatore",
 };

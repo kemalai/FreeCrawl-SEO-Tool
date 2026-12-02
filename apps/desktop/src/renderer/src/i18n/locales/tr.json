@@ -2251,6 +2251,39 @@
       "paths": "Yollar",
       "userData": "Kullanıcı verisi",
       "logs": "Günlükler"
+    },
+    "searchKeywords": {
+      "presets": "hazır ayarlar hazır ayar profil hızlı kapsamlı yalnızca mobil masaüstü agresif e-ticaret mağaza haber yayıncı erişilebilirlik içe aktar dışa aktar",
+      "mode": "mod tarama modu crawl modu liste url listesi",
+      "crawler": "tarayıcı derinlik limit maks toplam url paralellik zaman aşımı gecikme yeniden deneme yönlendirmeleri takip et harici linkler bağlantılar otomatik keşfet",
+      "spiderCrawl": "spider tarama tara sakla bağlantı türleri kaynak bağlantıları sayfa bağlantıları görseller medya dahili harici bağlantılar sayfalama alternatif mobil taranamayan başlangıç klasörü alt alan adları geçersiz bağlantılar parametreli url tarama davranışı",
+      "speed": "hız verimlilik paralellik paralel worker iş parçacığı saniyede istek hız sınırı tarama gecikmesi gecikme yavaşlatma yeniden denemeler",
+      "requests": "istekler kullanıcı aracısı kabul edilen dil özel başlıklar http başlıkları",
+      "filters": "dahil et hariç tut dahil hariç kalıplar hariç tutma kalıpları desen filtre filtrele",
+      "customSearch": "özel arama arama terimi anahtar kelime alt dize metin",
+      "customExtraction": "özel veri çekme veri çıkarma çıkarım kuralı css seçici öznitelik kazıma kural ekle",
+      "urlRewriting": "url yeniden yazma yeniden yaz normalleştirme küçük harf sondaki slash eğik çizgi sorgu parametreleri zorla kaldır",
+      "auth": "kimlik doğrulama yetkilendirme şifre parola kullanıcı adı giriş oturum açma form tabanlı giriş oturum çerez başlık",
+      "network": "ağ proxy profilleri uzantı uzantılar hariç tut filtre yönlendirme hop limit sınır",
+      "duplicates": "yinelenenler yinelenen kopya yakın yinelenen benzer metin benzerliği içerik eşik kümeleme küme parmak izi mesafe",
+      "hardware": "donanım işlemci bellek hafıza kuyruk limit sınır süreç önceliği öncelik kaynak kullanımı",
+      "webhook": "bildirim bildir mesaj biçimi test mesajı tarama tamamlandı tarama bitti",
+      "content": "içerik gövde kaynak anlık görüntü sakla ham html boyut sınır ince içerik kelime sayısı metin kaynağı göster",
+      "crawlAnalysis": "crawl analizi analiz tarama sonrası gelen bağlantılar yönlendirme zinciri yinelenen sayfalama sorunlar bağlantı puanı yeniden hesapla aç kapat",
+      "issues": "sorunlar kontroller kontrol filtrele tümünü aç tümünü kapat etkinleştir devre dışı önem derecesi kritik uyarı bilgi yanlış pozitif",
+      "advanced": "gelişmiş sayfa başına maks link bağlantı yanıt süresi dosya boyutu url uzunluğu sorgu klasör derinliği takip et sayfalama yönlendirme",
+      "cookies": "çerez çerezler oturum reddet kabul et engelle üçüncü taraf çerez politikası",
+      "perHostUa": "host bazlı ana bilgisayar kullanıcı aracısı alt alan adı mobil masaüstü kalıp joker karakter",
+      "integrations": "entegrasyonlar entegrasyon api anahtarı servis hesabı kimlik bilgileri yapay zeka seo verisi performans analitik bağlan",
+      "rendering": "render işleme tarayıcı görünmez pencere görüntü alanı mobil masaüstü zaman aşımı bekleme koşulları seçici kaynak engelleme görselleri engelle font betik medya ekran görüntüsü",
+      "performanceBudget": "performans bütçesi bütçe eşik eşikleri yanıt süresi sayfa boyutu ağırlık sınır tavan limit bütçe aşımı",
+      "storage": "depolama kaydet kayıt klasörü klasör dizin proje konum yol belgeler disk toplu kaydetme otomatik kaydetme dosya adları",
+      "reports": "raporlar markalama marka marka adı beyaz etiket vurgu rengi renk hazırlayan",
+      "spelling": "yazım imla dilbilgisi dil bilgisi sözlük özel sözlük yoksay kelimeler titiz kural seviyesi",
+      "mcpServers": "mcp sunucuları sunucu model bağlam protokolü asistan yapay zeka araçlar araç izinleri izin onay ajan",
+      "language": "dil arayüz dili yerelleştirme çeviri ingilizce türkçe",
+      "theme": "tema renk teması koyu açık karanlık aydınlık görünüm mod",
+      "system": "sistem bellek sistem belleği işlemci çekirdek sürüm platform çalışma süresi yollar günlükler kullanıcı verisi ortam"
     }
   },
   "logAnalyzer": {
@@ -2469,5 +2502,15 @@
     "usageReset": "Sıfırla",
     "usageNone": "Henüz kayıtlı istek yok.",
     "usageHint": "Her yanıtın bildirdiği token sayılarından bu bilgisayarda sayılır (Yapay Zeka sekmesi ve Asistan). Kesin rakam sağlayıcınızın faturasıdır."
+  },
+  "marks": {
+    "noteTitle": "Not",
+    "noteRows": "Bu notun kaydedileceği satır: {{rows}}",
+    "noteReplaces": "Kaydetmek, bu satırların mevcut notlarının yerini alır.",
+    "notePlaceholder": "Bu sayfada ne yapıldı, ne kaldı…",
+    "noteSaveHint": "Kaydetmek için {{shortcut}}",
+    "noteHere": "Not ekle…",
+    "removeColor": "Rengi kaldır",
+    "markWith": "{{color}} ile işaretle"
   }
 }

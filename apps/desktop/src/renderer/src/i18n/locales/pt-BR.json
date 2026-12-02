@@ -2289,6 +2289,39 @@
       "paths": "Caminhos",
       "userData": "Dados do usuário",
       "logs": "Logs"
+    },
+    "searchKeywords": {
+      "presets": "predefinições predefinição perfil rápido minucioso somente móvel agressivo e-commerce loja notícias editor acessibilidade importar exportar",
+      "mode": "modo de rastreamento rastreamento rastrear lista lista de urls",
+      "crawler": "rastreador profundidade limite máximo concorrência tempo limite atraso novas tentativas seguir redirecionamentos links externos descobrir",
+      "spiderCrawl": "rastreamento spider rastrear armazenar tipos de link links para recursos links de página imagens mídia internos hiperlinks externos paginação alternativo móvel não rastreáveis pasta inicial subdomínios links inválidos comportamento do rastreamento",
+      "speed": "velocidade vazão concorrência requisições por segundo limite de taxa atraso de rastreamento limitar novas tentativas",
+      "requests": "requisições solicitações agente de usuário idioma aceito cabeçalhos personalizados cabeçalho",
+      "filters": "incluir excluir padrões de exclusão padrão exclusão inclusão filtro filtrar",
+      "customSearch": "busca personalizada pesquisa personalizada buscar pesquisar termo palavra-chave palavra chave texto",
+      "customExtraction": "extração personalizada extrair seletor css atributo raspagem regra de extração adicionar regra",
+      "urlRewriting": "reescrita de url reescrever normalizar minúsculas barra final remover forçar parâmetros de consulta",
+      "auth": "autenticação senha usuário entrar formulário sessão cabeçalho credenciais",
+      "network": "rede perfis de proxy extensões excluir filtro redirecionamento saltos limite",
+      "duplicates": "duplicados duplicado quase duplicados semelhante similaridade conteúdo limite agrupar agrupamento impressão digital distância",
+      "hardware": "processador memória fila limite prioridade do processo prioridade recursos uso",
+      "webhook": "notificar notificação formato da mensagem mensagem de teste rastreamento concluído",
+      "content": "conteúdo corpo código-fonte armazenar tamanho limite conteúdo raso contagem de palavras texto ver código-fonte",
+      "crawlAnalysis": "análise do rastreamento análise pós-rastreamento links de entrada redirecionamento cadeias de redirecionamento duplicados paginação problemas recalcular pontuação de link ativar desativar",
+      "issues": "problemas verificações verificação filtrar ativar desativar gravidade crítico aviso falso positivo",
+      "advanced": "avançado links por página tempo de resposta tamanho de arquivo comprimento de url consulta profundidade de pastas seguir paginação redirecionamento",
+      "cookies": "sessão rejeitar aceitar bloquear terceiros política de cookies",
+      "perHostUa": "ua por host agente de usuário subdomínio móvel padrão curinga",
+      "integrations": "integrações chave de api conta de serviço credenciais ia dados de seo desempenho conectar",
+      "rendering": "renderização renderizar navegador janela móvel tempo limite condições de espera seletor bloqueio de recursos bloquear imagens fontes mídia captura de tela",
+      "performanceBudget": "orçamento de desempenho orçamento desempenho limite tempo de resposta tamanho de página peso máximo acima do orçamento",
+      "storage": "armazenamento salvar pasta diretório projeto local caminho documentos disco salvamento em lote nomes dos arquivos",
+      "reports": "relatórios marca logotipo nome da marca marca branca cor de destaque cor preparado por",
+      "spelling": "ortografia gramática dicionário personalizado dicionário ignorar palavras rigoroso nível de regras",
+      "mcpServers": "servidores mcp servidor protocolo de contexto de modelo assistente ia ferramentas agente permissões das ferramentas permissão aprovação",
+      "language": "idioma língua idioma da interface tradução inglês português",
+      "theme": "tema tema de cores escuro claro aparência modo",
+      "system": "sistema memória memória do sistema processador núcleos versão plataforma tempo ativo caminhos registros dados do usuário ambiente"
     }
   },
   "logAnalyzer": {
@@ -2515,5 +2548,15 @@
     "usageReset": "Zerar",
     "usageNone": "Nenhuma requisição registrada ainda.",
     "usageHint": "Contado neste computador a partir dos números de tokens que cada resposta informa (aba IA e Assistente). A fatura do seu provedor é a referência."
+  },
+  "marks": {
+    "noteTitle": "Nota",
+    "noteRows": "Linhas em que esta nota é salva: {{rows}}",
+    "noteReplaces": "Salvar substitui as notas que estas linhas já têm.",
+    "notePlaceholder": "O que foi feito nesta página, o que ainda falta…",
+    "noteSaveHint": "{{shortcut}} para salvar",
+    "noteHere": "Adicionar uma nota…",
+    "removeColor": "Remover cor",
+    "markWith": "Marcar com {{color}}"
   }
 }

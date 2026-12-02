@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
+import { foldForSearch } from '../utils/searchFold.js';
 import { translateLabel } from '../i18n/labels.js';
 import type {
   CrawlConfig,
@@ -22,6 +23,7 @@ import type {
 } from '@freecrawl/shared-types';
 import { credentialGateForConfig, type CredentialGate } from '@freecrawl/shared-types';
 import { GridExportButton } from './GridExportButton.js';
+import { RowMarkBar } from './RowAnnotations.js';
 import { useAppStore } from '../store.js';
 import { diagnoseStatus, type StatusDiagnosis } from '../utils/statusDiagnosis.js';
 import {
@@ -451,7 +453,12 @@ export function BottomDetailPanel() {
           <div className="p-4 text-xs text-surface-500">{tx('common.loading', { defaultValue: 'Loading…' })}</div>
         )}
         {detail && subTab === 'url-details' && (
-          <NameValueView row={detail.row} exportName={exportStem} />
+          <>
+            {/* One row's own mark and note; a multi-selection is marked
+                from the grid's right-click menu instead. */}
+            {!isMulti && <RowMarkBar row={detail.row} />}
+            <NameValueView row={detail.row} exportName={exportStem} />
+          </>
         )}
         {subTab === 'inlinks' &&
           (isMulti ? (
@@ -1832,8 +1839,10 @@ function DuplicatesView({
 
 function countMatches(haystack: string, needle: string): number {
   if (!needle) return 0;
-  const h = haystack.toLowerCase();
-  const n = needle.toLowerCase();
+  // Length-preserving fold — renderHighlighted slices the original text at
+  // the indexes found here, so the two must agree.
+  const h = foldForSearch(haystack);
+  const n = foldForSearch(needle);
   let count = 0;
   let pos = 0;
   while ((pos = h.indexOf(n, pos)) !== -1) {
@@ -1850,8 +1859,11 @@ function renderHighlighted(
 ): ReactNode {
   if (!needle) return body;
   const out: ReactNode[] = [];
-  const lower = body.toLowerCase();
-  const lowerNeedle = needle.toLowerCase();
+  // foldForSearch keeps the length, so `idx` in `lower` is `idx` in `body`.
+  // toLowerCase made Turkish "İ" two characters and shifted every later
+  // highlight one character early.
+  const lower = foldForSearch(body);
+  const lowerNeedle = foldForSearch(needle);
   let pos = 0;
   // Cap at 5000 highlights so a runaway search term ("a") doesn't tank
   // the renderer with hundreds of thousands of <mark> nodes.

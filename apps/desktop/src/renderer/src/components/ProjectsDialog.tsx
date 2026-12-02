@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { foldForSearch } from '../utils/searchFold.js';
 import { X, FolderOpen, Archive, ArchiveRestore, Trash2, Plus } from 'lucide-react';
 import type { CrawlConfig, RecentProject } from '@freecrawl/shared-types';
 import { PROJECT_TEMPLATES } from '../projectTemplates.js';
@@ -52,10 +53,11 @@ export function ProjectsDialog({
   }, [recents]);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    // foldForSearch, so a Turkish "i" finds a folder spelled "İ".
+    const q = foldForSearch(search.trim());
     return recents.filter((r) => {
       if (!showArchived && r.archived) return false;
-      if (q && !r.path.toLowerCase().includes(q)) return false;
+      if (q && !foldForSearch(r.path).includes(q)) return false;
       if (tagFilter && !(r.tags ?? []).includes(tagFilter)) return false;
       return true;
     });

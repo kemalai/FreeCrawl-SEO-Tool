@@ -2251,6 +2251,39 @@
       "paths": "Paden",
       "userData": "Gebruikersgegevens",
       "logs": "Logs"
+    },
+    "searchKeywords": {
+      "presets": "voorinstellingen voorinstelling profiel snel grondig alleen mobiel alleen desktop agressief webshop winkel nieuws uitgever toegankelijkheid importeren exporteren",
+      "mode": "modus crawlmodus lijst url-lijst",
+      "crawler": "diepte crawldiepte limiet gelijktijdigheid time-out vertraging nieuwe pogingen doorverwijzingen volgen externe links ontdekken",
+      "spiderCrawl": "spider-crawl crawlen opslaan linktypen resourcelinks paginalinks afbeeldingen interne externe paginering alternatief mobiel startmap subdomeinen ongeldige links querystrings crawlgedrag",
+      "speed": "snelheid doorvoer gelijktijdigheid verzoeken per seconde snelheidslimiet crawlvertraging vertraging afremmen nieuwe pogingen",
+      "requests": "verzoeken aanvragen taal eigen headers http-headers",
+      "filters": "insluiten uitsluiten uitsluitingspatronen patronen patroon filteren",
+      "customSearch": "aangepast zoeken zoeken zoekterm trefwoord zoekwoord tekst",
+      "customExtraction": "aangepaste extractie extractie extraheren selector attribuut scrapen extractieregel regel toevoegen",
+      "urlRewriting": "url-herschrijving herschrijven normaliseren kleine letters afsluitende slash queryparameters afdwingen verwijderen",
+      "auth": "authenticatie wachtwoord gebruikersnaam inloggen inlogmethode formulier sessie",
+      "network": "netwerk proxyprofielen extensies uitsluiten filteren doorverwijzing doorverwijzingsstappen limiet",
+      "duplicates": "duplicaten duplicaat bijna-duplicaten bijna-duplicaat vergelijkbaar overeenkomst inhoud drempel clusteren vingerafdruk afstand",
+      "hardware": "processor geheugen wachtrij limiet procesprioriteit prioriteit resources gebruik",
+      "webhook": "melding melden berichtformaat testbericht crawl voltooid",
+      "content": "inhoud bron opslaan grootte limiet dunne inhoud aantal woorden tekst bron bekijken",
+      "crawlAnalysis": "crawlanalyse analyse na de crawl inkomende links doorverwijzingsketens doorverwijzing duplicaten paginering problemen opnieuw berekenen linkscore inschakelen uitschakelen",
+      "issues": "problemen controles controle filteren inschakelen uitschakelen ernst kritiek waarschuwing vals positief",
+      "advanced": "geavanceerd links per pagina responstijd bestandsgrootte url-lengte mapdiepte volgen paginering doorverwijzing",
+      "cookies": "cookiebeleid sessie weigeren accepteren blokkeren derden",
+      "perHostUa": "ua per host subdomein mobiel patroon",
+      "integrations": "integraties api-sleutel serviceaccount inloggegevens prestaties verbinden koppelen",
+      "rendering": "renderen weergave venster mobiel wachtvoorwaarden wachten resources blokkeren afbeeldingen lettertypen screenshots",
+      "performanceBudget": "prestatiebudget budget drempel budgetdrempels responstijd paginagrootte gewicht limiet plafond over budget",
+      "storage": "opslag opslaan map opslagmap project locatie pad documenten schijf batchgewijs opslaan bestandsnamen",
+      "reports": "rapporten huisstijl merk merknaam accentkleur kleur opgesteld door",
+      "spelling": "grammatica woordenboek aangepast woordenboek negeren woorden streng regelniveau",
+      "mcpServers": "mcp-servers modelcontextprotocol assistent agent toolrechten rechten toestemming goedkeuring",
+      "language": "taal interfacetaal vertaling engels nederlands",
+      "theme": "thema kleurthema donker licht weergave uiterlijk modus",
+      "system": "systeem geheugen systeemgeheugen processor kernen versie paden gebruikersgegevens omgeving"
     }
   },
   "logAnalyzer": {
@@ -2469,5 +2502,15 @@
     "usageReset": "Resetten",
     "usageNone": "Nog geen verzoeken vastgelegd.",
     "usageHint": "Op deze computer geteld uit de tokenaantallen die elk antwoord meldt (AI-tabblad en Assistent). De factuur van je aanbieder is leidend."
+  },
+  "marks": {
+    "noteTitle": "Notitie",
+    "noteRows": "Rijen waarin deze notitie wordt opgeslagen: {{rows}}",
+    "noteReplaces": "Opslaan vervangt de notities die deze rijen al hebben.",
+    "notePlaceholder": "Wat er op deze pagina is gedaan, wat nog openstaat…",
+    "noteSaveHint": "{{shortcut}} om op te slaan",
+    "noteHere": "Een notitie toevoegen…",
+    "removeColor": "Kleur verwijderen",
+    "markWith": "Markeren met {{color}}"
   }
 }

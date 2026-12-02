@@ -793,8 +793,49 @@ export interface CrawlUrlRow {
    * describes the latest run.
    */
   changed: boolean;
+  /** Colour the user marked this row with, or null. Theirs, not the
+   *  crawler's: a re-crawl of the URL leaves it alone. */
+  markColor: UrlMarkColor | null;
+  /** The user's note on this row, or null. Kept across re-crawls likewise. */
+  note: string | null;
   crawledAt: string;
 }
+
+/**
+ * Colours a row can be marked with from the grid's right-click menu, in
+ * menu order. Stored by name rather than as a hex value so each theme
+ * paints its own tint of it.
+ */
+export const URL_MARK_COLORS = [
+  'red',
+  'orange',
+  'yellow',
+  'green',
+  'blue',
+  'purple',
+  'gray',
+] as const;
+
+export type UrlMarkColor = (typeof URL_MARK_COLORS)[number];
+
+export function isUrlMarkColor(value: unknown): value is UrlMarkColor {
+  return typeof value === 'string' && (URL_MARK_COLORS as readonly string[]).includes(value);
+}
+
+/** Longest note a row can carry, in UTF-16 code units. */
+export const URL_NOTE_MAX_LENGTH = 2000;
+
+/**
+ * A note as it is stored: trimmed, cut to {@link URL_NOTE_MAX_LENGTH}, and
+ * null when nothing is left — an empty note is a deleted note.
+ */
+export function normalizeUrlNote(note: string | null | undefined): string | null {
+  const text = (note ?? '').trim().slice(0, URL_NOTE_MAX_LENGTH).trimEnd();
+  return text === '' ? null : text;
+}
+
+/** The Advanced Table Search value that stands for "no colour mark". */
+export const URL_MARK_NONE = 'none';
 
 /**
  * One row in the post-crawl near-duplicate clustering view. A cluster is a
@@ -2534,7 +2575,13 @@ export type FilterField =
   | 'url'
   | 'content_kind'
   | 'status_code'
+  // The stored value is a code (`non-indexable:canonical`) and the grid
+  // shows a translated word for it, so these two are picked from a list
+  // rather than typed. `indexability` takes the column's verdict
+  // (`indexable` / `non-indexable` / `unknown`), `indexability_status`
+  // one exact code from the Indexability Status column.
   | 'indexability'
+  | 'indexability_status'
   | 'title'
   | 'title_length'
   | 'meta_description'
@@ -2556,6 +2603,10 @@ export type FilterField =
   | 'redirect_target'
   | 'images_count'
   | 'images_missing_alt'
+  // The user's own row annotations. `mark_color` is picked from the list
+  // of colours (a `UrlMarkColor`, or empty for "no colour"); `note` is text.
+  | 'mark_color'
+  | 'note'
   // Sentinel for a custom-extraction field. The concrete rule is named by
   // `FilterClause.extractionKey`; the query layer maps it to a
   // `json_extract(extraction_results, …)` expression rather than a column.

@@ -48,6 +48,15 @@ import {
   DEFAULT_CRAWL_CONFIG,
   applyExportFilenamePattern,
   IPC,
+  URL_MARK_COLORS,
+  isUrlMarkColor,
+  normalizeUrlNote,
+  type UrlAnnotationsChangedEvent,
+  type UrlMarkColor,
+  type UrlMarkSetInput,
+  type UrlNoteSetInput,
+  type UrlNoteEditEvent,
+  type ConfirmClearInput,
   type MenuEvent,
   type AssistantApprovalInput,
   type AssistantEvent,
@@ -346,13 +355,26 @@ import {
 import { coerceAgentConfig } from './agent-config-input.js';
 import { ProjectDb, EXPENSIVE_ISSUE_DEFINITIONS } from '@freecrawl/db';
 import { buildAppMenu } from './menu.js';
+import { markSwatch } from './mark-swatch.js';
 import {
   L,
   getMenuLabels,
   isMenuLang,
   setMenuLangProvider,
+  type MenuLabels,
   type MenuLang,
 } from './menu-i18n.js';
+
+/** The menu label naming each row mark colour. */
+const MARK_COLOR_LABEL: Record<UrlMarkColor, keyof MenuLabels> = {
+  red: 'markRed',
+  orange: 'markOrange',
+  yellow: 'markYellow',
+  green: 'markGreen',
+  blue: 'markBlue',
+  purple: 'markPurple',
+  gray: 'markGray',
+};
 import { pickUiLanguage } from '@freecrawl/shared-types';
 import {
   getState as getIntegrationsState,
@@ -10213,7 +10235,20 @@ function registerIpc(): void {
     },
   );
 
-  registerHandle(IPC.confirmClear, async (): Promise<ConfirmClearResult> => {
+  registerHandle(
+    IPC.confirmClear,
+    async (_e, input?: ConfirmClearInput): Promise<ConfirmClearResult> => {
+    // Colour marks and notes are the user's own work and go with the rows.
+    // A project that has any is always confirmed, naming how many — an
+    // earlier "Don't ask me again" was given for crawl data that a
+    // re-crawl brings back, which these are not.
+    let annotated = 0;
+    try {
+      annotated = getDb().countAnnotatedUrls();
+    } catch {
+      /* a project that cannot be read has nothing to warn about */
+    }
+    if (input?.skip === true && annotated === 0) return { confirmed: true, skipNext: false };
     const win = dialogParent();
     if (!win) return { confirmed: false, skipNext: false };
     const L = getMenuLabels(getMenuLang());
@@ -10224,15 +10259,62 @@ function registerIpc(): void {
       cancelId: 1,
       title: L.clearCrawlData,
       message: L.dlgConfirmClearMsg,
-      detail: L.dlgConfirmClearDetail,
-      checkboxLabel: L.dlgDontAskAgain,
-      checkboxChecked: false,
+      detail:
+        annotated > 0
+          ? `${L.dlgConfirmClearDetail}
+
+${L.dlgConfirmClearMarks.replace('{n}', annotated.toLocaleString())}`
+          : L.dlgConfirmClearDetail,
+      // No "Don't ask me again" here: it would not apply to this case.
+      ...(annotated > 0 ? {} : { checkboxLabel: L.dlgDontAskAgain, checkboxChecked: false }),
       noLink: true,
     });
     return {
       confirmed: res.response === 0,
-      skipNext: res.response === 0 && res.checkboxChecked,
+      skipNext: res.response === 0 && annotated === 0 && res.checkboxChecked,
     };
+    },
+  );
+
+  // Row colour marks and notes. Both IPC handlers and the context menu
+  // below write through these, so the input is checked in one place.
+  //
+  // They announce themselves with `urlAnnotationsChanged`, not
+  // `dataChanged`: that one makes every view drop what it shows and query
+  // again, which for a change to one field of rows already on screen
+  // would blank the table on every click. The project is still dirty.
+  const setUrlMark = (sess: ProjectSession, ids: number[], color: UrlMarkColor | null): void => {
+    if (sess.getDb().setUrlMark(ids, color) === 0) return;
+    markDirty(sess);
+    sess.send(IPC.urlAnnotationsChanged, {
+      urlIds: ids,
+      markColor: color,
+    } satisfies UrlAnnotationsChangedEvent);
+  };
+  const setUrlNote = (sess: ProjectSession, ids: number[], note: string | null): void => {
+    const stored = normalizeUrlNote(note);
+    if (sess.getDb().setUrlNote(ids, stored) === 0) return;
+    markDirty(sess);
+    sess.send(IPC.urlAnnotationsChanged, {
+      urlIds: ids,
+      note: stored,
+    } satisfies UrlAnnotationsChangedEvent);
+  };
+  const cleanIds = (ids: unknown): number[] =>
+    Array.isArray(ids) ? ids.filter((id): id is number => Number.isInteger(id)) : [];
+
+  registerHandle(IPC.urlMarkSet, (_e, input: UrlMarkSetInput): void => {
+    const color = input.color === null ? null : isUrlMarkColor(input.color) ? input.color : undefined;
+    if (color === undefined) return;
+    setUrlMark(currentSession(), cleanIds(input.urlIds), color);
+  });
+
+  registerHandle(IPC.urlNoteSet, (_e, input: UrlNoteSetInput): void => {
+    setUrlNote(
+      currentSession(),
+      cleanIds(input.urlIds),
+      typeof input.note === 'string' ? input.note : null,
+    );
   });
 
   registerHandle(IPC.urlsQuery, async (_e, input: UrlsQueryInput): Promise<UrlsQueryResult> => {
@@ -10474,6 +10556,13 @@ function registerIpc(): void {
         return many ? L.ctxCopyNRows.replace('{n}', n) : L.ctxCopyRow;
       })();
 
+      // What the selection already carries decides which of the mark and
+      // note items can do anything.
+      const annotations = db.getUrlAnnotations(ids);
+      const anyMarked = annotations.some((a) => a.markColor !== null);
+      const anyNoted = annotations.some((a) => a.note !== null);
+      const clickedNote = annotations.find((a) => a.id === input.urlId)?.note ?? '';
+
       const template: MenuItemConstructorOptions[] = [
         {
           label: copyLabel,
@@ -10509,6 +10598,47 @@ function registerIpc(): void {
             db.deleteUrls(ids);
             fireDataChanged(sess);
           },
+        },
+        { type: 'separator' },
+        // Colour marks and notes — the user's own progress tracking. They
+        // live on the row, so a Re-Spider or a refresh crawl keeps them.
+        {
+          label: many ? L.ctxMarkNRows.replace('{n}', n) : L.ctxMark,
+          submenu: [
+            ...URL_MARK_COLORS.map(
+              (color): MenuItemConstructorOptions => ({
+                label: L[MARK_COLOR_LABEL[color]],
+                icon: markSwatch(color),
+                click: () => setUrlMark(sess, ids, color),
+              }),
+            ),
+            { type: 'separator' },
+            {
+              label: L.ctxMarkRemove,
+              enabled: anyMarked,
+              click: () => setUrlMark(sess, ids, null),
+            },
+          ],
+        },
+        {
+          label: many
+            ? L.ctxNoteAddNRows.replace('{n}', n)
+            : clickedNote
+              ? L.ctxNoteEdit
+              : L.ctxNoteAdd,
+          click: () => {
+            if (e.sender.isDestroyed()) return;
+            e.sender.send(IPC.urlNoteEdit, {
+              urlIds: ids,
+              url: input.url,
+              note: clickedNote,
+            } satisfies UrlNoteEditEvent);
+          },
+        },
+        {
+          label: many ? L.ctxNoteDeleteNRows.replace('{n}', n) : L.ctxNoteDelete,
+          enabled: anyNoted,
+          click: () => setUrlNote(sess, ids, null),
         },
         { type: 'separator' },
       ];

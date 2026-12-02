@@ -87,6 +87,7 @@ export const NL_LABELS: Record<string, string> = {
   Redirected: 'Doorverwezen',
   'Client Error': 'Clientfout',
   'Server Error': 'Serverfout',
+  'Skipped (private address)': 'Overgeslagen (privéadres)',
   Clicks: 'Klikken',
   Impressions: 'Vertoningen',
   CTR: 'CTR',
@@ -737,4 +738,15 @@ export const NL_LABELS: Record<string, string> = {
   "Link Crawlability": "Crawlbaarheid van link",
   "Crawlable": "Crawlbaar",
   "Uncrawlable": "Niet crawlbaar",
+  // Row colour marks and notes (grid right-click menu)
+  "Mark": "Markering",
+  "Note": "Notitie",
+  "Red": "Rood",
+  "Orange": "Oranje",
+  "Yellow": "Geel",
+  "Green": "Groen",
+  "Blue": "Blauw",
+  "Purple": "Paars",
+  "Gray": "Grijs",
+  "No color": "Geen kleur",
 };

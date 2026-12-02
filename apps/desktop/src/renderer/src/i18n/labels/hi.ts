@@ -103,6 +103,7 @@ export const HI_LABELS: Record<string, string> = {
   Redirected: 'रीडायरेक्ट हुआ',
   'Client Error': 'क्लाइंट त्रुटि',
   'Server Error': 'सर्वर त्रुटि',
+  'Skipped (private address)': 'छोड़ा गया (निजी पता)',
 
   // Analytics detail panel
   Clicks: 'क्लिक',
@@ -830,4 +831,15 @@ export const HI_LABELS: Record<string, string> = {
   "Link Crawlability": "लिंक क्रॉल योग्यता",
   "Crawlable": "क्रॉल योग्य",
   "Uncrawlable": "क्रॉल योग्य नहीं",
+  // Row colour marks and notes (grid right-click menu)
+  "Mark": "चिह्न",
+  "Note": "नोट",
+  "Red": "लाल",
+  "Orange": "नारंगी",
+  "Yellow": "पीला",
+  "Green": "हरा",
+  "Blue": "नीला",
+  "Purple": "बैंगनी",
+  "Gray": "स्लेटी",
+  "No color": "कोई रंग नहीं",
 };

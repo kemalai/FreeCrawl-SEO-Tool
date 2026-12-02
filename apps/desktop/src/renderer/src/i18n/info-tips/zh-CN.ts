@@ -710,4 +710,10 @@ export const ZH_CN_INFO_TIPS: Record<string, string> = {
     "任何匹配这些 CSS 选择器之一的元素内的链接都会被记录但不会被跟踪——这样既能防止分面筛选或巨型菜单淹没抓取，又不必排除页面本身。无效的选择器会被忽略。",
   ["The name every export's save dialog suggests. Tokens are filled in when you export: {report} = what is exported, {date} / {time} / {datetime} = now, {domain} = the crawled site, {project} = the project name. Characters that are not allowed in file names are replaced with a dash."]:
     "每次导出时保存对话框建议的文件名。导出时会填入以下标记：{report} = 导出的内容，{date} / {time} / {datetime} = 当前时间，{domain} = 抓取的网站，{project} = 项目名称。文件名中不允许的字符会替换为连字符。",
+  ["The color you marked this row with from the right-click menu or the URL Details panel. It is your own marker, not crawl data: crawling the site again keeps it."]:
+    "您通过右键菜单或 URL 详情面板为此行标记的颜色。这是您自己的标记，不是抓取数据：重新抓取网站时会保留。",
+  ["Your own note on this row, written from the right-click menu or the URL Details panel. Crawling the site again keeps it."]:
+    "您通过右键菜单或 URL 详情面板为此行写下的备注。重新抓取网站时会保留。",
+  ["Title rewritten, waiting for the developer"]:
+    "标题已重写，等待开发人员处理",
 };

@@ -2289,6 +2289,39 @@
       "paths": "Chemins",
       "userData": "Données utilisateur",
       "logs": "Journaux"
+    },
+    "searchKeywords": {
+      "presets": "préréglages préréglage profil rapide approfondi mobile uniquement bureau agressif boutique actualités éditeur accessibilité importer exporter",
+      "mode": "mode d'exploration exploration explorer liste liste d'url",
+      "crawler": "explorateur robot d'exploration profondeur limite maximum concurrence délai d'attente délai nouvelles tentatives suivre les redirections liens externes découvrir",
+      "spiderCrawl": "exploration spider explorer stocker types de liens liens vers des ressources liens de page images médias internes hyperliens externes pagination alternatif mobile non explorables dossier de départ sous-domaines liens invalides chaîne de requête comportement",
+      "speed": "vitesse débit concurrence threads requêtes par seconde limite de débit délai d'exploration limitation nouvelles tentatives",
+      "requests": "requêtes agent utilisateur langue acceptée en-têtes personnalisés en-tête",
+      "filters": "inclure exclure motifs d'exclusion motif exclusion inclusion filtre filtrer",
+      "customSearch": "recherche personnalisée rechercher terme mot-clé mot clé sous-chaîne texte",
+      "customExtraction": "extraction personnalisée extraire sélecteur css attribut règle d'extraction ajouter une règle",
+      "urlRewriting": "réécriture url réécrire normaliser minuscules barre oblique finale retirer forcer paramètres de requête",
+      "auth": "authentification jeton mot de passe nom d'utilisateur identifiant connexion formulaire session en-tête",
+      "network": "réseau profils de proxy extensions exclure filtre redirection sauts limite",
+      "duplicates": "doublons doublon quasi-doublons quasi-doublon similaire similarité contenu seuil regroupement groupe empreinte distance",
+      "hardware": "matériel processeur mémoire file d'attente limite priorité du processus priorité ressources utilisation",
+      "webhook": "notifier notification format du message message de test exploration terminée",
+      "content": "contenu corps source instantané stocker taille plafond contenu maigre nombre de mots texte voir le code source",
+      "crawlAnalysis": "analyse d'exploration analyse post-exploration liens entrants redirection chaînes de redirection doublons pagination problèmes recalculer score de lien activer désactiver",
+      "issues": "problèmes contrôles contrôle filtrer activer désactiver gravité critique avertissement faux positif",
+      "advanced": "avancé liens par page temps de réponse taille de fichier longueur d'url requête profondeur de dossiers suivre pagination redirection",
+      "cookies": "session rejeter accepter bloquer tiers politique de cookies",
+      "perHostUa": "ua par hôte hôte agent utilisateur sous-domaine mobile bureau motif joker",
+      "integrations": "intégrations clé d'api clé api compte de service identifiants ia données seo performance analytique connecter",
+      "rendering": "rendu navigateur sans interface fenêtre d'affichage mobile bureau délai conditions d'attente sélecteur blocage de ressources bloquer images polices médias capture d'écran",
+      "performanceBudget": "budget de performance budget seuil temps de réponse taille de page poids plafond limite dépassement",
+      "storage": "stockage enregistrer sauvegarder dossier répertoire projet emplacement chemin documents disque sauvegarde par lots noms des fichiers",
+      "reports": "rapports image de marque marque nom de marque marque blanche couleur d'accent couleur préparé par",
+      "spelling": "orthographe grammaire dictionnaire personnalisé dictionnaire ignorer mots exigeant niveau de règles",
+      "mcpServers": "serveurs mcp serveur protocole de contexte de modèle assistant ia outils agent permissions des outils autorisation approbation",
+      "language": "langue langue de l'interface traduction anglais français",
+      "theme": "thème thème de couleur sombre clair apparence mode",
+      "system": "système mémoire mémoire système processeur cœurs version plateforme temps de fonctionnement chemins journaux données utilisateur environnement"
     }
   },
   "logAnalyzer": {
@@ -2515,5 +2548,15 @@
     "usageReset": "Réinitialiser",
     "usageNone": "Aucune requête enregistrée pour l’instant.",
     "usageHint": "Compté sur cet ordinateur à partir des chiffres de tokens que chaque réponse indique (onglet IA et Assistant). La facture de votre fournisseur fait foi."
+  },
+  "marks": {
+    "noteTitle": "Note",
+    "noteRows": "Lignes où cette note est enregistrée : {{rows}}",
+    "noteReplaces": "L’enregistrement remplace les notes que ces lignes ont déjà.",
+    "notePlaceholder": "Ce qui a été fait sur cette page, ce qui reste à faire…",
+    "noteSaveHint": "{{shortcut}} pour enregistrer",
+    "noteHere": "Ajouter une note…",
+    "removeColor": "Retirer la couleur",
+    "markWith": "Marquer en {{color}}"
   }
 }

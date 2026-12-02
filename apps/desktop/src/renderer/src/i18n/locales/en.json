@@ -2251,6 +2251,39 @@
       "paths": "Paths",
       "userData": "User data",
       "logs": "Logs"
+    },
+    "searchKeywords": {
+      "presets": "preset profile fast thorough mobile desktop aggressive ecommerce shop news publisher accessibility wcag",
+      "mode": "spider list url crawl mode",
+      "crawler": "depth max urls concurrency rps timeout delay retry follow redirects robots external nofollow sitemap",
+      "spiderCrawl": "spider crawl store link types resource links page links images media css javascript internal hyperlinks external canonicals pagination hreflang amp meta refresh iframes mobile alternate uncrawlable start folder subdomains nofollow invalid xml sitemaps",
+      "speed": "speed throughput concurrency threads rps requests per second rate limit crawl delay throttle",
+      "requests": "user agent accept language custom headers",
+      "filters": "include exclude patterns regex filter",
+      "customSearch": "custom search term keyword substring text",
+      "customExtraction": "custom extraction css selector xpath regex attribute scrape rule",
+      "urlRewriting": "url rewrite normalize www https lowercase trailing slash",
+      "auth": "auth authentication basic bearer digest token password http header form login session cookie csrf",
+      "network": "network proxy https socks socks5 extension filter exclude redirect hop limit",
+      "duplicates": "duplicate near similar content simhash hamming threshold cluster fingerprint",
+      "hardware": "hardware cpu ram memory queue limit priority resource usage",
+      "webhook": "webhook notify slack discord zapier post crawl complete",
+      "content": "content body source snapshot store html size cap thin word count text view source",
+      "crawlAnalysis": "analysis post crawl inlinks redirect hreflang duplicate pagination issues materialise pass toggle",
+      "issues": "issues check filter enable disable severity false positive",
+      "advanced": "advanced max links per page response time file size url length query folder depth follow canonical pagination nofollow js redirect",
+      "cookies": "cookie session reject accept block third party set-cookie policy",
+      "perHostUa": "per host user agent subdomain mobile desktop pattern wildcard",
+      "integrations": "integrations api key oauth google search console analytics gsc ga4 pagespeed ahrefs moz semrush majestic openai anthropic claude ollama sheets bigquery credentials",
+      "rendering": "rendering javascript js render playwright chromium browser headless headful viewport mobile desktop ajax timeout wait selector resource block image font script media css spa hydration",
+      "performanceBudget": "performance budget threshold response time ttfb page size weight lcp cls core web vitals ceiling limit over budget",
+      "storage": "storage save folder directory project location path documents disk",
+      "reports": "reports branding logo brand pdf html white label accent colour color prepared by",
+      "spelling": "spelling grammar languagetool dictionary ignore words picky rule level yazım dilbilgisi sözlük",
+      "mcpServers": "mcp model context protocol server assistant ai tools stdio http agent claude tool permission approval",
+      "language": "language dil locale i18n internationalization english turkish ingilizce türkçe tr en",
+      "theme": "theme dark light colour color appearance mode tema koyu açık görünüm",
+      "system": "system memory ram rss heap cpu version electron chromium node platform uptime paths logs user data sistem bellek"
     }
   },
   "logAnalyzer": {
@@ -2469,5 +2502,15 @@
     "usageReset": "Reset",
     "usageNone": "No requests recorded yet.",
     "usageHint": "Counted on this computer from the token figures each response reports (AI tab and Assistant). Your provider’s bill is the authority."
+  },
+  "marks": {
+    "noteTitle": "Note",
+    "noteRows": "Rows this note is saved to: {{rows}}",
+    "noteReplaces": "Saving replaces the notes these rows already have.",
+    "notePlaceholder": "What was done on this page, what is still open…",
+    "noteSaveHint": "{{shortcut}} to save",
+    "noteHere": "Add a note…",
+    "removeColor": "Remove color",
+    "markWith": "Mark with {{color}}"
   }
 }

@@ -13,6 +13,7 @@ import {
 } from '@freecrawl/shared-types';
 import { useAppStore } from '../store.js';
 import { translateLabel } from '../i18n/labels.js';
+import { foldForSearch } from '../utils/searchFold.js';
 
 interface Node {
   key: string;
@@ -215,8 +216,9 @@ export function OverviewSidebar() {
     info: t('settingsPanels.issues.severityInfo', { defaultValue: 'Info' }),
   };
   const visibleTree = useMemo(() => {
-    const terms = query
-      .toLocaleLowerCase(lang)
+    // foldForSearch, not toLocaleLowerCase(lang): in Turkish that turns the
+    // English "Images" into "ımages", so typing "images" found nothing.
+    const terms = foldForSearch(query)
       .split(/\s+/)
       .filter((term) => term !== '');
     return terms.length === 0 ? tree : filterTree(tree, terms, lang, '');
@@ -493,7 +495,7 @@ const TreeNode = memo(function TreeNode({
 function filterTree(nodes: Node[], terms: string[], lang: string, path: string): Node[] {
   const out: Node[] = [];
   for (const n of nodes) {
-    const own = `${n.label} ${translateLabel(n.label, lang)}`.toLocaleLowerCase(lang);
+    const own = foldForSearch(`${n.label} ${translateLabel(n.label, lang)}`);
     const hay = `${path} ${own}`;
     if (terms.every((term) => hay.includes(term))) {
       out.push(n);

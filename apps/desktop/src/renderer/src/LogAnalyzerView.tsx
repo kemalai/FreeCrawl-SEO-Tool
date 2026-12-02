@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { foldForSearch } from './utils/searchFold.js';
 import type {
   LogAnalyzeResult,
   LogBotRow,
@@ -971,10 +972,11 @@ function fmtTsFull(ts: number | null): string {
 function HighlightedPayload({ text, evidence }: { text: string; evidence: string }) {
   const needle = evidence.replace(/…$/, '');
   let hay = text;
-  let idx = needle ? hay.toLowerCase().indexOf(needle.toLowerCase()) : -1;
+  // Length-preserving fold: `idx` is used to slice the original `hay`.
+  let idx = needle ? foldForSearch(hay).indexOf(foldForSearch(needle)) : -1;
   if (idx < 0 && needle) {
     hay = text.replace(/\+/g, ' ');
-    idx = hay.toLowerCase().indexOf(needle.toLowerCase());
+    idx = foldForSearch(hay).indexOf(foldForSearch(needle));
   }
   if (idx < 0) return <>{text}</>;
   return (

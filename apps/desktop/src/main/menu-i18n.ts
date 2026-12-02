@@ -142,6 +142,23 @@ export interface MenuLabels {
   ctxCopyNRows: string;
   ctxCopyColumn: string;
   ctxCopyNColumns: string;
+  /** Row colour marks and notes. `{n}` → row count. */
+  ctxMark: string;
+  ctxMarkNRows: string;
+  ctxMarkRemove: string;
+  markRed: string;
+  markOrange: string;
+  markYellow: string;
+  markGreen: string;
+  markBlue: string;
+  markPurple: string;
+  markGray: string;
+  ctxNoteAdd: string;
+  ctxNoteEdit: string;
+  ctxNoteAddNRows: string;
+  ctxNoteDelete: string;
+  ctxNoteDeleteNRows: string;
+  dlgConfirmClearMarks: string;
 
   // ── Recurring dialog buttons ──
   btnOk: string;

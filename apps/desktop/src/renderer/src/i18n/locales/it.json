@@ -2289,6 +2289,39 @@
       "paths": "Percorsi",
       "userData": "Dati utente",
       "logs": "Log"
+    },
+    "searchKeywords": {
+      "presets": "preimpostazioni profilo rapido approfondito solo mobile aggressivo e-commerce negozio notizie editore accessibilità importa esporta",
+      "mode": "modalità modalità di scansione scansione elenco elenco di url lista",
+      "crawler": "profondità limite massimo concorrenza ritardo nuovi tentativi segui reindirizzamenti link esterni individua",
+      "spiderCrawl": "scansione spider scansiona archivia tipi di link link a risorse link di pagina immagini interni collegamenti ipertestuali esterni paginazione alternativo mobile non scansionabili cartella iniziale sottodomini link non validi comportamento della scansione",
+      "speed": "velocità concorrenza richieste al secondo limite di velocità ritardo di scansione limitazione nuovi tentativi",
+      "requests": "richieste agente utente lingua accettata header personalizzati intestazioni",
+      "filters": "includi escludi includere escludere pattern di esclusione esclusione inclusione filtro filtra",
+      "customSearch": "ricerca personalizzata cerca termine parola chiave sottostringa testo",
+      "customExtraction": "estrazione personalizzata estrai selettore css attributo regola di estrazione aggiungi regola",
+      "urlRewriting": "riscrittura degli url riscrivi normalizza minuscolo barra finale rimuovi forza parametri di query",
+      "auth": "autenticazione nome utente accesso accedi modulo sessione credenziali",
+      "network": "rete profili proxy estensioni escludi filtro reindirizzamento salti limite",
+      "duplicates": "duplicati duplicato quasi-duplicati quasi duplicati simile similarità contenuto soglia raggruppamento gruppo impronta distanza",
+      "hardware": "processore memoria coda limite priorità del processo priorità risorse utilizzo",
+      "webhook": "notifica notificare formato del messaggio messaggio di prova scansione completata",
+      "content": "contenuto corpo sorgente archivia dimensione limite contenuto scarno conteggio parole testo codice sorgente",
+      "crawlAnalysis": "analisi della scansione analisi post-scansione link in entrata reindirizzamento catene di reindirizzamento duplicati paginazione problemi ricalcola punteggio di link attiva disattiva",
+      "issues": "problemi controlli controllo filtra attiva disattiva gravità critico avviso falso positivo",
+      "advanced": "avanzate link per pagina tempo di risposta dimensione file lunghezza dell'url profondità delle cartelle segui paginazione reindirizzamento",
+      "cookies": "sessione rifiuta accetta blocca terze parti politica dei cookie",
+      "perHostUa": "ua per host agente utente sottodominio mobile carattere jolly",
+      "integrations": "integrazioni chiave api account di servizio credenziali ia dati seo prestazioni connetti",
+      "rendering": "finestra mobile condizioni di attesa attesa selettore blocco delle risorse blocca immagini caratteri acquisizione schermate schermata",
+      "performanceBudget": "budget di prestazione prestazioni soglia soglie tempo di risposta dimensione pagina peso limite massimo fuori budget",
+      "storage": "archiviazione salva salvataggio cartella progetto posizione percorso documenti disco salvataggio a lotti nomi dei file",
+      "reports": "marchio nome del brand etichetta bianca colore di accento colore preparato da",
+      "spelling": "ortografia grammatica dizionario personalizzato dizionario ignora parole esigente livello delle regole",
+      "mcpServers": "server mcp protocollo di contesto del modello assistente ia strumenti agente permessi degli strumenti permesso approvazione",
+      "language": "lingua lingua dell'interfaccia traduzione inglese italiano",
+      "theme": "tema tema colore scuro chiaro aspetto modalità",
+      "system": "sistema memoria memoria di sistema processore core versione piattaforma tempo di attività percorsi dati utente ambiente"
     }
   },
   "logAnalyzer": {
@@ -2515,5 +2548,15 @@
     "usageReset": "Azzera",
     "usageNone": "Nessuna richiesta registrata finora.",
     "usageHint": "Conteggiato su questo computer dai numeri di token riportati da ogni risposta (scheda IA e Assistente). Fa fede la fattura del tuo fornitore."
+  },
+  "marks": {
+    "noteTitle": "Nota",
+    "noteRows": "Righe in cui viene salvata questa nota: {{rows}}",
+    "noteReplaces": "Il salvataggio sostituisce le note già presenti su queste righe.",
+    "notePlaceholder": "Cosa è stato fatto su questa pagina, cosa resta da fare…",
+    "noteSaveHint": "{{shortcut}} per salvare",
+    "noteHere": "Aggiungi una nota…",
+    "removeColor": "Rimuovi colore",
+    "markWith": "Contrassegna con {{color}}"
   }
 }

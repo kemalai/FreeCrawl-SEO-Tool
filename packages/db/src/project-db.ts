@@ -70,6 +70,12 @@ import type {
   LogThreatSummary,
 } from '@freecrawl/shared-types';
 import {
+  isUrlMarkColor,
+  normalizeUrlNote,
+  URL_MARK_NONE,
+  type UrlMarkColor,
+} from '@freecrawl/shared-types';
+import {
   GENERIC_ANCHOR_TEXTS,
   ISSUE_COUNT_KEY,
   ISSUE_GROUPS,
@@ -91,6 +97,7 @@ import {
   minhashSimilarity,
 } from '@freecrawl/shared-types';
 import { runMigrations, type MigrationProgress } from './migrations.js';
+import { READABLE_URL_FN, readableUrl, textMatchSql, urlMatchSql } from './text-match.js';
 
 /** `meta` key holding the JSON list of silenced issue categories. */
 export const DISABLED_ISSUES_META_KEY = 'disabledIssues';
@@ -245,6 +252,9 @@ interface UrlRowDb {
   canonical_outside_head: number;
   /** hreflang `<link>` elements inside `<body>` — ignored likewise. */
   hreflang_outside_head: number;
+  /** The user's colour mark (`UrlMarkColor`) and note — never written by a crawl. */
+  mark_color?: string | null;
+  note?: string | null;
   /** Primary language the main-content prose is written in. */
   content_lang: string | null;
   /** 1 when `html[lang]` names a language the prose clearly isn't in. */
@@ -1407,6 +1417,8 @@ export class ProjectDb {
       { deterministic: true },
       urlHasUppercaseOutsideEscapes,
     );
+    // URL search by the readable form (`urlMatchSql`), same reason.
+    this.db.function(READABLE_URL_FN, { deterministic: true }, readableUrl as (u: unknown) => string);
     if (!readOnly) {
       this.db.exec('PRAGMA journal_mode = WAL');
       this.db.exec('PRAGMA synchronous = NORMAL');
@@ -2467,6 +2479,79 @@ export class ProjectDb {
          ORDER BY depth ASC, id ASC`,
       )
       .all() as unknown as { url: string; depth: number }[];
+  }
+
+  /**
+   * Mark rows with a colour, or clear the mark with `null`. The user's
+   * own annotation: no crawl pass reads or writes it. Returns the number
+   * of rows changed.
+   */
+  setUrlMark(ids: number[], color: UrlMarkColor | null): number {
+    if (color !== null && !isUrlMarkColor(color)) return 0;
+    return this.updateUrlAnnotation('mark_color', ids, color);
+  }
+
+  /**
+   * Set the note on rows, or delete it with `null`. A note of only
+   * whitespace is a deleted note; anything past `URL_NOTE_MAX_LENGTH` is
+   * cut off. Returns the number of rows changed.
+   */
+  setUrlNote(ids: number[], note: string | null): number {
+    return this.updateUrlAnnotation('note', ids, normalizeUrlNote(note));
+  }
+
+  private updateUrlAnnotation(
+    column: 'mark_color' | 'note',
+    ids: number[],
+    value: string | null,
+  ): number {
+    if (ids.length === 0) return 0;
+    const CHUNK = 500;
+    let changed = 0;
+    this.runInTransaction(() => {
+      for (let i = 0; i < ids.length; i += CHUNK) {
+        const slice = ids.slice(i, i + CHUNK);
+        const placeholders = slice.map(() => '?').join(',');
+        changed += Number(
+          this.db
+            .prepare(`UPDATE urls SET ${column} = ? WHERE id IN (${placeholders})`)
+            .run(value, ...slice).changes,
+        );
+      }
+    });
+    return changed;
+  }
+
+  /** The colour and note of each of `ids` that still exists. */
+  getUrlAnnotations(ids: number[]): { id: number; markColor: UrlMarkColor | null; note: string | null }[] {
+    const out: { id: number; markColor: UrlMarkColor | null; note: string | null }[] = [];
+    const CHUNK = 500;
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const slice = ids.slice(i, i + CHUNK);
+      const placeholders = slice.map(() => '?').join(',');
+      const rows = this.db
+        .prepare(`SELECT id, mark_color, note FROM urls WHERE id IN (${placeholders})`)
+        .all(...slice) as unknown as { id: number; mark_color: string | null; note: string | null }[];
+      for (const r of rows) {
+        out.push({
+          id: r.id,
+          markColor: isUrlMarkColor(r.mark_color) ? r.mark_color : null,
+          note: r.note,
+        });
+      }
+    }
+    return out;
+  }
+
+  /** How many rows carry a colour or a note — what a Clear would take with it. */
+  countAnnotatedUrls(): number {
+    return (
+      this.db
+        .prepare(
+          'SELECT COUNT(*) AS c FROM urls WHERE mark_color IS NOT NULL OR note IS NOT NULL',
+        )
+        .get() as { c: number }
+    ).c;
   }
 
   deleteUrls(ids: number[]): void {
@@ -5119,9 +5204,9 @@ export class ProjectDb {
     if (internal === 'internal') where.push('l.is_internal = 1');
     else if (internal === 'external') where.push('l.is_internal = 0');
     if (params.search) {
-      where.push('(f.url LIKE ? OR l.to_url LIKE ?)');
-      const like = `%${params.search}%`;
-      args.push(like, like);
+      const fromSql = urlMatchSql('f.url', params.search, 'contains', args);
+      const toSql = urlMatchSql('l.to_url', params.search, 'contains', args);
+      where.push(`(${fromSql} OR ${toSql})`);
     }
     const whereSql = `WHERE ${where.join(' AND ')}`;
     const totalRow = this.db
@@ -5236,8 +5321,7 @@ export class ProjectDb {
     ];
     const args: (string | number)[] = [];
     if (params.search) {
-      where.push('u.url LIKE ?');
-      args.push(`%${params.search}%`);
+      where.push(urlMatchSql('u.url', params.search, 'contains', args));
     }
     const filter = params.filter ?? 'all';
     if (filter === 'tested') {
@@ -5367,8 +5451,7 @@ export class ProjectDb {
     ];
     const args: (string | number)[] = [];
     if (params.search) {
-      where.push('u.url LIKE ?');
-      args.push(`%${params.search}%`);
+      where.push(urlMatchSql('u.url', params.search, 'contains', args));
     }
     const filter = params.filter ?? 'all';
     if (filter === 'tested') {
@@ -5512,8 +5595,7 @@ export class ProjectDb {
     ];
     const args: (string | number)[] = [];
     if (params.search) {
-      where.push('u.url LIKE ?');
-      args.push(`%${params.search}%`);
+      where.push(urlMatchSql('u.url', params.search, 'contains', args));
     }
     const filter = params.filter ?? 'all';
     if (filter === 'checked') where.push('s.url IS NOT NULL');
@@ -5813,8 +5895,7 @@ export class ProjectDb {
       const oArgs: (string | number)[] = [accountId, accountId];
       oWhere.push('g.account_id = ?');
       if (params.search) {
-        oWhere.push('g.url LIKE ?');
-        oArgs.push(`%${params.search}%`);
+        oWhere.push(urlMatchSql('g.url', params.search, 'contains', oArgs));
       }
       const oJoin = `FROM gsc_results g
          LEFT JOIN urls u ON ${urlMatch('u.url', 'g.url')}
@@ -5848,8 +5929,7 @@ export class ProjectDb {
     // WHERE clause in the statement — so they lead the argument list.
     const args: (string | number)[] = [accountId, accountId];
     if (params.search) {
-      where.push('u.url LIKE ?');
-      args.push(`%${params.search}%`);
+      where.push(urlMatchSql('u.url', params.search, 'contains', args));
     }
     switch (filter) {
       case 'with-data':
@@ -6187,8 +6267,7 @@ export class ProjectDb {
     ];
     const args: (string | number)[] = [params.provider];
     if (params.search) {
-      where.push('u.url LIKE ?');
-      args.push(`%${params.search}%`);
+      where.push(urlMatchSql('u.url', params.search, 'contains', args));
     }
     const filter = params.filter ?? 'all';
     if (filter === 'with-data') {
@@ -6410,8 +6489,7 @@ export class ProjectDb {
     // The counter placeholder sits in the JOIN, ahead of the WHERE args.
     const args: (string | number)[] = [params.counterId ?? ''];
     if (params.search) {
-      where.push('u.url LIKE ?');
-      args.push(`%${params.search}%`);
+      where.push(urlMatchSql('u.url', params.search, 'contains', args));
     }
     if (filter === 'with-data') where.push('m.url IS NOT NULL');
     else if (filter === 'without-data') where.push('m.url IS NULL');
@@ -6488,8 +6566,7 @@ export class ProjectDb {
     // The account placeholder sits in the JOIN, ahead of the WHERE args.
     const args: (string | number)[] = [params.accountId ?? ''];
     if (params.search) {
-      where.push('u.url LIKE ?');
-      args.push(`%${params.search}%`);
+      where.push(urlMatchSql('u.url', params.search, 'contains', args));
     }
     const filter = params.filter ?? 'all';
     if (filter === 'with-data') where.push('a.url IS NOT NULL');
@@ -6647,8 +6724,7 @@ export class ProjectDb {
     ];
     const args: (string | number)[] = [params.provider];
     if (params.search) {
-      where.push('u.url LIKE ?');
-      args.push(`%${params.search}%`);
+      where.push(urlMatchSql('u.url', params.search, 'contains', args));
     }
     const filter = params.filter ?? 'all';
     if (filter === 'with-data') {
@@ -6768,9 +6844,9 @@ export class ProjectDb {
       if (params.missingTitleOnly) where.push('iu.has_title = 0 AND iu.is_variant = 0');
       if (params.duplicateAltOnly) where.push(USAGE_DUPLICATE_ALT_PREDICATE);
       if (params.search) {
-        where.push('(i.src LIKE ? OR iu.alt LIKE ?)');
-        const like = `%${params.search}%`;
-        args.push(like, like);
+        const srcSql = urlMatchSql('i.src', params.search, 'contains', args);
+        const altSql = textMatchSql('iu.alt', params.search, 'contains', args);
+        where.push(`(${srcSql} OR ${altSql})`);
       }
       // The size filter has to see the same expression the SELECT exposes,
       // so both the count and the page agree on which rows qualify.
@@ -6837,9 +6913,9 @@ export class ProjectDb {
     if (params.missingTitleOnly) where.push('0');
     if (params.duplicateAltOnly) where.push(DUPLICATE_ALT_PREDICATE);
     if (params.search) {
-      where.push('(i.src LIKE ? OR i.alt LIKE ?)');
-      const like = `%${params.search}%`;
-      args.push(like, like);
+      const srcSql = urlMatchSql('i.src', params.search, 'contains', args);
+      const altSql = textMatchSql('i.alt', params.search, 'contains', args);
+      where.push(`(${srcSql} OR ${altSql})`);
     }
     if (minBytes !== null) {
       where.push(`${IMAGE_BYTE_SIZE_SQL} >= ?`);
@@ -8723,9 +8799,9 @@ export class ProjectDb {
       if (options.missingTitleOnly) where.push('iu.has_title = 0 AND iu.is_variant = 0');
       if (options.duplicateAltOnly) where.push(USAGE_DUPLICATE_ALT_PREDICATE);
       if (options.search) {
-        where.push('(i.src LIKE ? OR iu.alt LIKE ?)');
-        const like = `%${options.search}%`;
-        args.push(like, like);
+        const srcSql = urlMatchSql('i.src', options.search, 'contains', args);
+        const altSql = textMatchSql('iu.alt', options.search, 'contains', args);
+        where.push(`(${srcSql} OR ${altSql})`);
       }
       if (minBytes !== null) {
         where.push(`${IMAGE_BYTE_SIZE_SQL} >= ?`);
@@ -8773,9 +8849,9 @@ export class ProjectDb {
     if (options.missingTitleOnly) where.push('0');
     if (options.duplicateAltOnly) where.push(DUPLICATE_ALT_PREDICATE);
     if (options.search) {
-      where.push('(i.src LIKE ? OR i.alt LIKE ?)');
-      const like = `%${options.search}%`;
-      args.push(like, like);
+      const srcSql = urlMatchSql('i.src', options.search, 'contains', args);
+      const altSql = textMatchSql('i.alt', options.search, 'contains', args);
+      where.push(`(${srcSql} OR ${altSql})`);
     }
     if (minBytes !== null) {
       where.push(`${IMAGE_BYTE_SIZE_SQL} >= ?`);
@@ -8816,9 +8892,9 @@ export class ProjectDb {
     // filtered Broken Links grid rather than the whole crawl.
     const args: string[] = [];
     if (search) {
-      where.push('(f.url LIKE ? OR l.to_url LIKE ?)');
-      const like = `%${search}%`;
-      args.push(like, like);
+      const fromSql = urlMatchSql('f.url', search, 'contains', args);
+      const toSql = urlMatchSql('l.to_url', search, 'contains', args);
+      where.push(`(${fromSql} OR ${toSql})`);
     }
     const rows = this.db
       .prepare(
@@ -9490,8 +9566,7 @@ export class ProjectDb {
     const where: string[] = [];
     const args: (string | number)[] = [];
     if (input.search && input.search.trim()) {
-      where.push('path LIKE ?');
-      args.push(`%${input.search.trim()}%`);
+      where.push(urlMatchSql('path', input.search.trim(), 'contains', args));
     }
     if (filter === 'bots') where.push('bot_hits > 0');
     const statusClass = input.status ?? 'all';
@@ -11080,6 +11155,8 @@ export class ProjectDb {
     metaCharset: r.meta_charset ?? null,
     canonicalOutsideHead: r.canonical_outside_head ?? 0,
     hreflangOutsideHead: r.hreflang_outside_head ?? 0,
+    markColor: isUrlMarkColor(r.mark_color) ? r.mark_color : null,
+    note: r.note ?? null,
     contentLang: r.content_lang ?? null,
     langMismatch: (r.lang_mismatch ?? 0) === 1,
     soft404: r.soft_404 ?? 0,
@@ -11650,9 +11727,9 @@ function buildUrlsWhere(params: {
   }
 
   if (params.search) {
-    where.push('(url LIKE ? OR title LIKE ?)');
-    const like = `%${params.search}%`;
-    args.push(like, like);
+    const urlSql = urlMatchSql('url', params.search, 'contains', args);
+    const titleSql = textMatchSql('title', params.search, 'contains', args);
+    where.push(`(${urlSql} OR ${titleSql})`);
   }
 
   if (params.filter) {
@@ -11692,6 +11769,15 @@ const ALLOWED_FILTER_FIELDS: ReadonlySet<FilterField> = new Set<FilterField>([
   'redirect_target',
   'images_count',
   'images_missing_alt',
+  'mark_color',
+  'note',
+]);
+
+/** Advanced-filter fields whose column holds a URL. */
+const URL_FILTER_FIELDS: ReadonlySet<FilterField> = new Set<FilterField>([
+  'url',
+  'canonical',
+  'redirect_target',
 ]);
 
 function buildAdvancedFilterSql(
@@ -11713,6 +11799,23 @@ function buildAdvancedFilterSql(
   return `(${groupSqls.join(' OR ')})`;
 }
 
+/**
+ * The Indexability column's three verdicts as SQL, split the way the grid
+ * splits them: `indexable`, the two `unknown:*` codes (never requested, so
+ * never judged), and every other code non-indexable. The stored codes are
+ * what the filter has to compare — the words on screen are translated, so
+ * typing "İndekslenemez" or "Non indexable" matched nothing.
+ * `indexability` is NOT NULL, so `NOT (…)` needs no NULL arm.
+ */
+const INDEXABILITY_VERDICT_SQL: ReadonlyMap<string, string> = new Map([
+  ['indexable', `(indexability = 'indexable')`],
+  ['unknown', `(indexability IN ('unknown:bot-blocked', 'unknown:skipped'))`],
+  [
+    'non-indexable',
+    `(indexability NOT IN ('indexable', 'unknown:bot-blocked', 'unknown:skipped'))`,
+  ],
+]);
+
 function buildClauseSql(c: FilterClause, args: (string | number)[]): string | null {
   // The column expression `col` is interpolated into the SQL string, so it
   // must never carry unchecked input.
@@ -11731,18 +11834,31 @@ function buildClauseSql(c: FilterClause, args: (string | number)[]): string | nu
     // (which would raise "malformed JSON" and fail the whole query); NULL
     // input yields NULL, matching a page that carries no extraction data.
     col = `json_extract(NULLIF(extraction_results, ''), '$."${safeKey}"')`;
+  } else if (c.field === 'indexability_status') {
+    // Same column as `indexability`; the value is one full code.
+    col = 'indexability';
   } else {
     // Whitelist-check the column name for the same reason.
     if (!ALLOWED_FILTER_FIELDS.has(c.field)) return null;
     col = c.field;
   }
+  if (c.field === 'indexability' && (c.operator === 'equals' || c.operator === 'not_equals')) {
+    const verdict = INDEXABILITY_VERDICT_SQL.get(c.value);
+    // Any other value is matched as text against the stored code, as before.
+    if (verdict) return c.operator === 'equals' ? verdict : `NOT ${verdict}`;
+  }
+  // "No colour" is a choice of its own, stored as NULL.
+  if (c.field === 'mark_color' && c.value === URL_MARK_NONE) {
+    if (c.operator === 'equals') return 'mark_color IS NULL';
+    if (c.operator === 'not_equals') return 'mark_color IS NOT NULL';
+  }
+  // URL columns are stored percent-encoded: match their readable form too.
+  const match = URL_FILTER_FIELDS.has(c.field) ? urlMatchSql : textMatchSql;
   switch (c.operator) {
     case 'contains':
-      args.push(`%${c.value}%`);
-      return `${col} LIKE ?`;
+      return match(col, c.value, 'contains', args);
     case 'not_contains':
-      args.push(`%${c.value}%`);
-      return `(${col} NOT LIKE ? OR ${col} IS NULL)`;
+      return `(NOT (${match(col, c.value, 'contains', args)}) OR ${col} IS NULL)`;
     case 'equals':
       args.push(c.value);
       return `${col} = ?`;
@@ -11750,11 +11866,9 @@ function buildClauseSql(c: FilterClause, args: (string | number)[]): string | nu
       args.push(c.value);
       return `(${col} != ? OR ${col} IS NULL)`;
     case 'starts_with':
-      args.push(`${c.value}%`);
-      return `${col} LIKE ?`;
+      return match(col, c.value, 'starts_with', args);
     case 'ends_with':
-      args.push(`%${c.value}`);
-      return `${col} LIKE ?`;
+      return match(col, c.value, 'ends_with', args);
     case 'is_empty':
       return `(${col} IS NULL OR ${col} = '')`;
     case 'is_not_empty':

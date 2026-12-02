@@ -1,4 +1,4 @@
-import type { CrawlUrlRow } from '@freecrawl/shared-types';
+import type { CrawlUrlRow, UrlMarkColor } from '@freecrawl/shared-types';
 import type { ColumnSpec } from '../tabs/columns.js';
 import { translateLabel } from '../i18n/labels.js';
 import { getTheme, subscribeTheme } from '../theme.js';
@@ -110,9 +110,63 @@ const BADGES_LIGHT: StatusBadges = {
 
 const STATUS_BADGES: StatusBadges = { ...BADGES_DARK };
 
+/**
+ * A row mark colour's three paints: `solid` for the stripe at the row's
+ * left edge and for colour chips in the DOM, `tint` for the wash across
+ * the row, `badge` for the Mark column's pill.
+ */
+export interface MarkPaint {
+  solid: string;
+  tint: string;
+  badge: string;
+}
+
+/** Each mark colour as "r, g, b" — Tailwind's -500 shade of the hue, the
+ *  same values the context menu's swatches use. */
+const MARK_RGB: Record<UrlMarkColor, string> = {
+  red: '239, 68, 68',
+  orange: '249, 115, 22',
+  yellow: '234, 179, 8',
+  green: '34, 197, 94',
+  blue: '59, 130, 246',
+  purple: '168, 85, 247',
+  gray: '115, 115, 115',
+};
+
+/** The English name of each mark colour — the `translateLabel` key. */
+export const MARK_LABEL: Record<UrlMarkColor, string> = {
+  red: 'Red',
+  orange: 'Orange',
+  yellow: 'Yellow',
+  green: 'Green',
+  blue: 'Blue',
+  purple: 'Purple',
+  gray: 'Gray',
+};
+
+function markPaints(theme: 'dark' | 'light'): Record<UrlMarkColor, MarkPaint> {
+  // The wash has to read as that colour under both a near-black and a
+  // near-white body without drowning the text on it; gray needs a lighter
+  // base on the dark surface to show at all.
+  const out = {} as Record<UrlMarkColor, MarkPaint>;
+  for (const [name, rgb] of Object.entries(MARK_RGB) as [UrlMarkColor, string][]) {
+    const base = name === 'gray' && theme === 'dark' ? '163, 163, 163' : rgb;
+    out[name] = {
+      solid: `rgb(${base})`,
+      tint: `rgba(${base}, ${theme === 'light' ? 0.2 : 0.22})`,
+      badge: `rgba(${base}, ${theme === 'light' ? 0.35 : 0.4})`,
+    };
+  }
+  return out;
+}
+
+/** The live mark palette — swapped in place on a theme change, like {@link GRID_COLORS}. */
+export const MARK_COLORS: Record<UrlMarkColor, MarkPaint> = markPaints('dark');
+
 function applyGridTheme(theme: 'dark' | 'light'): void {
   Object.assign(GRID_COLORS, theme === 'light' ? GRID_LIGHT : GRID_DARK);
   Object.assign(STATUS_BADGES, theme === 'light' ? BADGES_LIGHT : BADGES_DARK);
+  Object.assign(MARK_COLORS, markPaints(theme));
 }
 
 applyGridTheme(getTheme());
@@ -198,6 +252,18 @@ export function cellPaint(row: CrawlUrlRow, spec: ColumnSpec, lang: string): Cel
       };
     }
     return { kind: 'badge', text: String(code), ...statusBadge(code), title: null };
+  }
+
+  if (spec.kind === 'mark') {
+    const mark = row.markColor;
+    if (mark === null) return { kind: 'placeholder' };
+    return {
+      kind: 'badge',
+      text: translateLabel(MARK_LABEL[mark], lang),
+      bg: MARK_COLORS[mark].badge,
+      fg: GRID_COLORS.mono,
+      title: null,
+    };
   }
 
   if (spec.kind === 'indexability') {
@@ -293,6 +359,10 @@ export function cellText(row: CrawlUrlRow, spec: ColumnSpec, lang: string): stri
     return label === '—' ? '' : label;
   }
 
+  if (spec.kind === 'mark') {
+    return row.markColor === null ? '' : translateLabel(MARK_LABEL[row.markColor], lang);
+  }
+
   if (spec.kind === 'indexability') {
     return translateLabel(indexabilityHeadline(row.indexability), lang);
   }
@@ -385,7 +455,7 @@ export function formatExtractionCell(raw: string): string {
 }
 
 /** The Indexability column's one-word verdict. */
-function indexabilityHeadline(v: CrawlUrlRow['indexability']): string {
+export function indexabilityHeadline(v: CrawlUrlRow['indexability']): string {
   if (v === 'indexable') return 'Indexable';
   // Not crawled, so not known — search engines are usually let through.
   if (v === 'unknown:bot-blocked' || v === 'unknown:skipped') return 'Unknown';

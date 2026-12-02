@@ -2289,6 +2289,39 @@
       "paths": "Rutas",
       "userData": "Datos de usuario",
       "logs": "Registros"
+    },
+    "searchKeywords": {
+      "presets": "preajustes preajuste perfil rápido exhaustivo solo móvil escritorio agresivo comercio electrónico tienda noticias editor accesibilidad importar exportar",
+      "mode": "modo de rastreo rastreo rastrear lista lista de url",
+      "crawler": "rastreador profundidad límite máximo concurrencia tiempo de espera retardo reintentos seguir redirecciones enlaces externos descubrir",
+      "spiderCrawl": "rastreo spider rastrear almacenar tipos de enlace enlaces a recursos enlaces de página imágenes medios internos hipervínculos externos paginación alternativo móvil no rastreables carpeta inicial subdominios enlaces no válidos cadena de consulta comportamiento del rastreo",
+      "speed": "velocidad rendimiento concurrencia hilos peticiones por segundo solicitudes límite de tasa retardo de rastreo limitar reintentos",
+      "requests": "peticiones solicitudes agente de usuario idioma aceptado cabeceras personalizadas encabezados",
+      "filters": "incluir excluir patrones de exclusión patrón exclusión inclusión filtro filtrar",
+      "customSearch": "búsqueda personalizada buscar término palabra clave subcadena texto",
+      "customExtraction": "extracción personalizada extraer selector css atributo raspado regla de extracción añadir regla",
+      "urlRewriting": "reescritura de url reescribir normalizar minúsculas barra final quitar forzar parámetros de consulta",
+      "auth": "autenticación contraseña usuario inicio de sesión iniciar sesión formulario sesión cabecera",
+      "network": "red perfiles de proxy extensiones excluir filtro redirección saltos límite",
+      "duplicates": "duplicados duplicado casi duplicados similar similitud contenido umbral agrupar grupo huella distancia",
+      "hardware": "procesador memoria cola límite prioridad del proceso prioridad recursos uso",
+      "webhook": "notificar notificación formato del mensaje mensaje de prueba rastreo completado rastreo finalizado",
+      "content": "contenido cuerpo código fuente instantánea almacenar tamaño límite contenido escaso número de palabras texto ver código fuente",
+      "crawlAnalysis": "análisis del rastreo análisis posterior enlaces entrantes redirección cadenas de redirección duplicados paginación problemas recalcular puntuación de enlace activar desactivar",
+      "issues": "problemas comprobaciones comprobación filtrar activar desactivar gravedad crítico advertencia falso positivo",
+      "advanced": "avanzado enlaces por página tiempo de respuesta tamaño de archivo longitud de url consulta profundidad de carpetas seguir paginación redirección",
+      "cookies": "sesión rechazar aceptar bloquear terceros política de cookies",
+      "perHostUa": "ua por host agente de usuario subdominio móvil escritorio patrón comodín",
+      "integrations": "integraciones clave de api cuenta de servicio credenciales ia datos seo rendimiento analítica conectar",
+      "rendering": "renderizado renderizar navegador sin interfaz móvil escritorio tiempo de espera condiciones de espera selector bloqueo de recursos bloquear imágenes fuentes medios captura de pantalla",
+      "performanceBudget": "presupuesto de rendimiento presupuesto umbral tiempo de respuesta tamaño de página peso límite máximo excede el presupuesto",
+      "storage": "almacenamiento guardar carpeta directorio proyecto ubicación ruta documentos disco guardado por lotes nombres de archivo",
+      "reports": "informes marca logotipo nombre de marca marca blanca color de acento color preparado por",
+      "spelling": "ortografía gramática diccionario personalizado diccionario ignorar palabras estricto nivel de reglas",
+      "mcpServers": "servidores mcp servidor protocolo de contexto de modelo asistente ia herramientas agente permisos de las herramientas permiso aprobación",
+      "language": "idioma lengua idioma de la interfaz traducción inglés español",
+      "theme": "tema tema de color oscuro claro apariencia modo",
+      "system": "sistema memoria memoria del sistema núcleos versión plataforma tiempo activo rutas registros datos de usuario entorno"
     }
   },
   "logAnalyzer": {
@@ -2515,5 +2548,15 @@
     "usageReset": "Restablecer",
     "usageNone": "Todavía no hay solicitudes registradas.",
     "usageHint": "Se cuenta en este equipo a partir de las cifras de tokens que informa cada respuesta (pestaña IA y Asistente). La factura de tu proveedor es la referencia."
+  },
+  "marks": {
+    "noteTitle": "Nota",
+    "noteRows": "Filas en las que se guarda esta nota: {{rows}}",
+    "noteReplaces": "Al guardar se sustituyen las notas que ya tienen estas filas.",
+    "notePlaceholder": "Qué se hizo en esta página, qué queda pendiente…",
+    "noteSaveHint": "{{shortcut}} para guardar",
+    "noteHere": "Añadir una nota…",
+    "removeColor": "Quitar color",
+    "markWith": "Marcar con {{color}}"
   }
 }

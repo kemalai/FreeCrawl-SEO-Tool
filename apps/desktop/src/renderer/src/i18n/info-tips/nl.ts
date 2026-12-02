@@ -725,4 +725,10 @@ export const NL_INFO_TIPS: Record<string, string> = {
     "Links binnen elk element dat overeenkomt met een van deze CSS-selectors worden vastgelegd maar niet gevolgd — zo voorkom je dat facetfilters of een megamenu de crawl overspoelen, zonder de pagina's zelf uit te sluiten. Een ongeldige selector wordt genegeerd.",
   ["The name every export's save dialog suggests. Tokens are filled in when you export: {report} = what is exported, {date} / {time} / {datetime} = now, {domain} = the crawled site, {project} = the project name. Characters that are not allowed in file names are replaced with a dash."]:
     'De naam die het opslagvenster van elke export voorstelt. Tokens worden bij het exporteren ingevuld: {report} = wat er wordt geëxporteerd, {date} / {time} / {datetime} = nu, {domain} = de gecrawlde site, {project} = de projectnaam. Tekens die niet zijn toegestaan in bestandsnamen, worden vervangen door een streepje.',
+  ["The color you marked this row with from the right-click menu or the URL Details panel. It is your own marker, not crawl data: crawling the site again keeps it."]:
+    "De kleur waarmee je deze rij hebt gemarkeerd via het contextmenu of het paneel URL-details. Het is je eigen markering, geen crawlgegeven: de site opnieuw crawlen behoudt haar.",
+  ["Your own note on this row, written from the right-click menu or the URL Details panel. Crawling the site again keeps it."]:
+    "Je eigen notitie bij deze rij, geschreven via het contextmenu of het paneel URL-details. De site opnieuw crawlen behoudt haar.",
+  ["Title rewritten, waiting for the developer"]:
+    "Titel herschreven, wachten op de ontwikkelaar",
 };

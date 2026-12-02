@@ -13,7 +13,7 @@ export interface ColumnSpec {
   header: string;
   size: number;
   align?: 'left' | 'right';
-  kind?: 'status' | 'mono' | 'number' | 'indexability' | 'indexability-status' | 'text';
+  kind?: 'status' | 'mono' | 'number' | 'indexability' | 'indexability-status' | 'mark' | 'text';
   /** Tooltip description shown next to the header (info icon). */
   info?: string;
   /** Concrete example/value rendered under "Example" in the header tooltip. */
@@ -732,6 +732,22 @@ const COL = {
     info: 'Pixel height of the twitter:image, read by the social-image probe. 0 = the image could not be read; empty = not probed.',
     example: '600',
   } as ColumnSpec,
+  markColor: {
+    key: 'markColor',
+    header: 'Mark',
+    size: 96,
+    kind: 'mark',
+    info: 'The color you marked this row with from the right-click menu or the URL Details panel. It is your own marker, not crawl data: crawling the site again keeps it.',
+    example: 'Green',
+  } as ColumnSpec,
+  note: {
+    key: 'note',
+    header: 'Note',
+    size: 260,
+    kind: 'text',
+    info: 'Your own note on this row, written from the right-click menu or the URL Details panel. Crawling the site again keeps it.',
+    example: 'Title rewritten, waiting for the developer',
+  } as ColumnSpec,
 };
 
 export const COLUMN_SPECS: Record<TabKey, ColumnSpec[]> = {
@@ -990,3 +1006,9 @@ export const COLUMN_SPECS: Record<TabKey, ColumnSpec[]> = {
     COL.jsOnlyLinksCount,
   ],
 };
+
+// The user's own colour mark and note close every URL table: they are
+// about the row, not about what a tab analyses, so no tab leaves them out.
+for (const specs of Object.values(COLUMN_SPECS)) {
+  if (specs.length > 0) specs.push(COL.markColor, COL.note);
+}

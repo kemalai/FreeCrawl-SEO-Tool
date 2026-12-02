@@ -20,6 +20,7 @@ import {
   type SystemInfo,
 } from '@freecrawl/shared-types';
 import { translateLabel } from '../i18n/labels.js';
+import { foldForSearch } from '../utils/searchFold.js';
 import {
   X,
   ListChecks,
@@ -355,6 +356,11 @@ const INTEGRATION_CATEGORY_ICON: Record<IntegrationDef['category'], LucideIcon> 
   seo: Target,
   google: Chrome,
 };
+
+/** A section's key under `settings.searchKeywords`: its key in camelCase. */
+function keywordsKey(key: SectionKey): string {
+  return key.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase());
+}
 
 const SECTIONS: SectionDef[] = [
   {
@@ -838,10 +844,20 @@ export function SettingsDialog({ open, onClose }: Props) {
   }, [open, onClose]);
 
   const visibleSections = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    // The sidebar shows the translated name, so that is what people type,
+    // together with the page's words in their language
+    // (`settings.searchKeywords`). The English name and keywords still
+    // match too: technical terms are often typed in English everywhere.
+    const q = foldForSearch(search.trim());
     if (!q) return SECTIONS;
-    const matches = (s: SectionDef): boolean =>
-      s.label.toLowerCase().includes(q) || s.keywords.toLowerCase().includes(q);
+    const matches = (s: SectionDef): boolean => {
+      const localKeywords = s.parent
+        ? ''
+        : t(`settings.searchKeywords.${keywordsKey(s.key)}`, { defaultValue: s.keywords });
+      return foldForSearch(
+        `${translateLabel(s.label, lang)} ${s.label} ${s.keywords} ${localKeywords}`,
+      ).includes(q);
+    };
     // Keep parent/child pairs intact. A matching child always brings its
     // header along, so no row is orphaned. A matching group expands to all
     // its children only when no child matched on its own — otherwise
@@ -863,7 +879,7 @@ export function SettingsDialog({ open, onClose }: Props) {
       }
     }
     return SECTIONS.filter((s) => keep.has(s.key));
-  }, [search]);
+  }, [search, lang, t]);
 
   // If the search filter hides the active section, jump to the first visible
   // page — group headers are skipped since they render no content.
@@ -4261,9 +4277,13 @@ function IssuesPanel({ form, update }: PanelProps) {
     }
     commit(next);
   };
-  const q = query.trim().toLowerCase();
+  // foldForSearch, not toLowerCase: that turns Turkish "İ" into two
+  // characters, so "indeks" never found "İndekslenebilirlik".
+  const q = foldForSearch(query.trim());
   const matches = (label: string): boolean =>
-    q === '' || translateLabel(label, lang).toLowerCase().includes(q) || label.toLowerCase().includes(q);
+    q === '' ||
+    foldForSearch(translateLabel(label, lang)).includes(q) ||
+    foldForSearch(label).includes(q);
   const groups = ISSUE_GROUPS.map((g) => ({
     group: g,
     items: matches(g.label) ? g.items : g.items.filter((i) => matches(i.label)),

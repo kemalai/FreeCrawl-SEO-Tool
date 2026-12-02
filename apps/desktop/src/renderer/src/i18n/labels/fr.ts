@@ -103,6 +103,7 @@ export const FR_LABELS: Record<string, string> = {
   Redirected: 'Redirigée',
   'Client Error': 'Erreur client',
   'Server Error': 'Erreur serveur',
+  'Skipped (private address)': 'Ignorée (adresse privée)',
 
   // Analytics detail panel
   Clicks: 'Clics',
@@ -835,4 +836,15 @@ export const FR_LABELS: Record<string, string> = {
   "Link Crawlability": "Explorabilité du lien",
   "Crawlable": "Explorable",
   "Uncrawlable": "Non explorable",
+  // Row colour marks and notes (grid right-click menu)
+  "Mark": "Marque",
+  "Note": "Note",
+  "Red": "Rouge",
+  "Orange": "Orange",
+  "Yellow": "Jaune",
+  "Green": "Vert",
+  "Blue": "Bleu",
+  "Purple": "Violet",
+  "Gray": "Gris",
+  "No color": "Sans couleur",
 };

@@ -14,12 +14,13 @@ const SKIP_KEY = 'clear:skip-confirm';
  * `DELETE FROM …` against the seed-URL upsert.
  */
 export async function clearCrawlWithConfirm(): Promise<boolean> {
+  // Main decides whether "Don't ask me again" still applies: a project
+  // with colour marks or notes is confirmed regardless, since a re-crawl
+  // does not bring those back.
   const skip = window.freecrawl.prefsGet(SKIP_KEY) === true;
-  if (!skip) {
-    const { confirmed, skipNext } = await window.freecrawl.confirmClear();
-    if (!confirmed) return false;
-    if (skipNext) window.freecrawl.prefsSet(SKIP_KEY, true);
-  }
+  const { confirmed, skipNext } = await window.freecrawl.confirmClear({ skip });
+  if (!confirmed) return false;
+  if (skipNext) window.freecrawl.prefsSet(SKIP_KEY, true);
   try {
     localStorage.clear();
   } catch {

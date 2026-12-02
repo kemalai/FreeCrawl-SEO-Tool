@@ -716,4 +716,10 @@ export const KO_INFO_TIPS: Record<string, string> = {
     "이 CSS 선택자 중 하나와 일치하는 요소 안의 링크는 기록되지만 따라가지 않습니다. 페이지 자체를 제외하지 않고도 패싯 필터나 메가 메뉴가 크롤을 뒤덮지 않게 하는 방법입니다. 잘못된 선택자는 무시됩니다.",
   ["The name every export's save dialog suggests. Tokens are filled in when you export: {report} = what is exported, {date} / {time} / {datetime} = now, {domain} = the crawled site, {project} = the project name. Characters that are not allowed in file names are replaced with a dash."]:
     "각 내보내기의 저장 대화 상자가 제안하는 이름입니다. 내보낼 때 토큰이 채워집니다: {report} = 내보내는 항목, {date} / {time} / {datetime} = 현재 시각, {domain} = 크롤한 사이트, {project} = 프로젝트 이름. 파일 이름에 쓸 수 없는 문자는 하이픈으로 바뀝니다.",
+  ["The color you marked this row with from the right-click menu or the URL Details panel. It is your own marker, not crawl data: crawling the site again keeps it."]:
+    "우클릭 메뉴나 URL 상세 패널에서 이 행에 표시한 색입니다. 크롤 데이터가 아니라 사용자의 표시이므로 사이트를 다시 크롤해도 유지됩니다.",
+  ["Your own note on this row, written from the right-click menu or the URL Details panel. Crawling the site again keeps it."]:
+    "우클릭 메뉴나 URL 상세 패널에서 이 행에 작성한 메모입니다. 사이트를 다시 크롤해도 유지됩니다.",
+  ["Title rewritten, waiting for the developer"]:
+    "제목 다시 작성함, 개발자 대기 중",
 };

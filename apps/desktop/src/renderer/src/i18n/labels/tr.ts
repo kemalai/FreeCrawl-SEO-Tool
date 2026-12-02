@@ -102,6 +102,7 @@ export const TR_LABELS: Record<string, string> = {
   Redirected: 'Yönlendirildi',
   'Client Error': 'İstemci Hatası',
   'Server Error': 'Sunucu Hatası',
+  'Skipped (private address)': 'Atlandı (özel adres)',
 
   // Analytics detail panel (AnalyticsRow labels)
   Clicks: 'Tıklamalar',
@@ -820,4 +821,15 @@ export const TR_LABELS: Record<string, string> = {
   "Link Crawlability": "Bağlantı Taranabilirliği",
   "Crawlable": "Taranabilir",
   "Uncrawlable": "Taranamaz",
+  // Row colour marks and notes (grid right-click menu)
+  "Mark": "İşaret",
+  "Note": "Not",
+  "Red": "Kırmızı",
+  "Orange": "Turuncu",
+  "Yellow": "Sarı",
+  "Green": "Yeşil",
+  "Blue": "Mavi",
+  "Purple": "Mor",
+  "Gray": "Gri",
+  "No color": "Renk yok",
 };

@@ -30,6 +30,10 @@ const CSV_COLUMNS: (keyof CrawlUrlRow)[] = [
   'outlinks',
   'redirectTarget',
   'crawledAt',
+  // The user's own colour mark and note, so a list exported to work
+  // through carries the progress already recorded on it.
+  'markColor',
+  'note',
 ];
 
 // Deliberately the shared implementation, not a local copy. This file had

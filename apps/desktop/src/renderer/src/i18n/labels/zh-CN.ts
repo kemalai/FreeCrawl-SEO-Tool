@@ -103,6 +103,7 @@ export const ZH_CN_LABELS: Record<string, string> = {
   Redirected: '已重定向',
   'Client Error': '客户端错误',
   'Server Error': '服务器错误',
+  'Skipped (private address)': '已跳过（私有地址）',
 
   // Analytics detail panel
   Clicks: '点击次数',
@@ -824,4 +825,15 @@ export const ZH_CN_LABELS: Record<string, string> = {
   "Link Crawlability": "链接可抓取性",
   "Crawlable": "可抓取",
   "Uncrawlable": "不可抓取",
+  // Row colour marks and notes (grid right-click menu)
+  "Mark": "标记",
+  "Note": "备注",
+  "Red": "红色",
+  "Orange": "橙色",
+  "Yellow": "黄色",
+  "Green": "绿色",
+  "Blue": "蓝色",
+  "Purple": "紫色",
+  "Gray": "灰色",
+  "No color": "无颜色",
 };

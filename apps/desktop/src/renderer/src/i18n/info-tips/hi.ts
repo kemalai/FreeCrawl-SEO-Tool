@@ -723,4 +723,10 @@ export const HI_INFO_TIPS: Record<string, string> = {
     "इन CSS सेलेक्टरों में से किसी से मेल खाने वाले तत्व के अंदर के लिंक दर्ज होते हैं पर फ़ॉलो नहीं किए जाते — पेजों को बाहर किए बिना फ़ेसेटेड फ़िल्टर या मेगा-मेनू को क्रॉल पर हावी होने से रोकने का तरीका। अमान्य सेलेक्टर अनदेखा किया जाता है।",
   ["The name every export's save dialog suggests. Tokens are filled in when you export: {report} = what is exported, {date} / {time} / {datetime} = now, {domain} = the crawled site, {project} = the project name. Characters that are not allowed in file names are replaced with a dash."]:
     "हर निर्यात का सेव डायलॉग जो नाम सुझाता है। निर्यात के समय टोकन भरे जाते हैं: {report} = जो निर्यात हो रहा है, {date} / {time} / {datetime} = अभी का समय, {domain} = क्रॉल की गई साइट, {project} = प्रोजेक्ट का नाम। फ़ाइल नामों में अमान्य वर्ण डैश से बदल दिए जाते हैं।",
+  ["The color you marked this row with from the right-click menu or the URL Details panel. It is your own marker, not crawl data: crawling the site again keeps it."]:
+    "वह रंग जिससे आपने राइट-क्लिक मेनू या URL विवरण पैनल से इस पंक्ति को चिह्नित किया। यह आपका अपना चिह्न है, क्रॉल डेटा नहीं: साइट को दोबारा क्रॉल करने पर भी यह बना रहता है।",
+  ["Your own note on this row, written from the right-click menu or the URL Details panel. Crawling the site again keeps it."]:
+    "इस पंक्ति पर आपका अपना नोट, जो राइट-क्लिक मेनू या URL विवरण पैनल से लिखा गया। साइट को दोबारा क्रॉल करने पर भी यह बना रहता है।",
+  ["Title rewritten, waiting for the developer"]:
+    "शीर्षक दोबारा लिखा गया, डेवलपर की प्रतीक्षा है",
 };

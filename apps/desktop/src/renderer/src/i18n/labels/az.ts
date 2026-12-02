@@ -111,6 +111,7 @@ export const AZ_LABELS: Record<string, string> = {
   Redirected: 'Yönləndirilib',
   'Client Error': 'Müştəri xətası',
   'Server Error': 'Server xətası',
+  'Skipped (private address)': 'Ötürüldü (özəl ünvan)',
 
   // Analytics detail panel
   Clicks: 'Kliklər',
@@ -837,4 +838,15 @@ export const AZ_LABELS: Record<string, string> = {
   "Link Crawlability": "Keçidin taranma imkanı",
   "Crawlable": "Taranıla bilən",
   "Uncrawlable": "Taranıla bilməyən",
+  // Row colour marks and notes (grid right-click menu)
+  "Mark": "İşarə",
+  "Note": "Qeyd",
+  "Red": "Qırmızı",
+  "Orange": "Narıncı",
+  "Yellow": "Sarı",
+  "Green": "Yaşıl",
+  "Blue": "Mavi",
+  "Purple": "Bənövşəyi",
+  "Gray": "Boz",
+  "No color": "Rəng yoxdur",
 };

@@ -81,6 +81,19 @@ export interface LazyRowsState {
   error: string | null;
   /** Re-run the current shape now, ignoring the failure back-off. */
   retry: () => void;
+  /**
+   * Overwrite fields of the loaded rows with these ids, in place and at
+   * once. For a change the renderer already knows the outcome of (a colour
+   * mark, a note): the rows stay where they are and repaint, instead of
+   * the table being emptied and re-fetched as `refreshKey` would do.
+   */
+  patchRows: (ids: ReadonlySet<number>, fields: Partial<CrawlUrlRow>) => void;
+  /**
+   * Re-query the rows on screen now and replace them in place — the live
+   * tick, on demand. Follows {@link patchRows} so a table sorted or
+   * filtered by the patched field settles into its new order.
+   */
+  refreshVisible: () => void;
 }
 
 function describeError(err: unknown): string {
@@ -132,6 +145,8 @@ export function useLazyUrlRows(opts: LazyRowsOpts): LazyRowsState {
   const activeRows = useRef<{ start: number; end: number }>({ start: 0, end: 0 });
   const isScrolling = opts.isScrolling;
   const resetToken = useRef(0);
+  /** The live tick of the current shape, for {@link LazyRowsState.refreshVisible}. */
+  const tickRef = useRef<(() => void) | null>(null);
 
   // Serialising the filter keeps it part of the cache-key string so
   // changes invalidate chunks the same way as sort/search.
@@ -326,6 +341,7 @@ export function useLazyUrlRows(opts: LazyRowsOpts): LazyRowsState {
     // requestIdleCallback could defer the initial fetch up to 300 ms
     // on a busy main thread right after Start.
     void tick();
+    tickRef.current = () => void tick();
 
     // Push: progress event drives the live-tail tick. We tick on every
     // event where `crawled` changed, throttled to TICK_THROTTLE_MS so
@@ -346,6 +362,7 @@ export function useLazyUrlRows(opts: LazyRowsOpts): LazyRowsState {
     const id = setInterval(scheduleTick, LIVE_REFRESH_MS);
     return () => {
       cancelled = true;
+      tickRef.current = null;
       clearInterval(id);
       offProgress?.();
     };
@@ -443,5 +460,33 @@ export function useLazyUrlRows(opts: LazyRowsOpts): LazyRowsState {
     setRetryNonce((n) => n + 1);
   }, []);
 
-  return { total, loadedRows, rowAt, ensureRange, isLoading, error, retry };
+  const patchRows = useCallback((ids: ReadonlySet<number>, fields: Partial<CrawlUrlRow>): void => {
+    let touched = false;
+    for (const chunk of chunks.current.values()) {
+      for (let i = 0; i < chunk.length; i++) {
+        const row = chunk[i];
+        if (row === undefined || !ids.has(row.id)) continue;
+        // A new object, not a mutation: per-row caches are keyed by identity.
+        chunk[i] = { ...row, ...fields };
+        touched = true;
+      }
+    }
+    if (touched) setVersion((v) => v + 1);
+  }, []);
+
+  const refreshVisible = useCallback((): void => {
+    tickRef.current?.();
+  }, []);
+
+  return {
+    total,
+    loadedRows,
+    rowAt,
+    ensureRange,
+    isLoading,
+    error,
+    retry,
+    patchRows,
+    refreshVisible,
+  };
 }

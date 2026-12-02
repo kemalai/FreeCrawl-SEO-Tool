@@ -2699,6 +2699,29 @@ const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 108,
+    name: 'add_url_marks_and_notes',
+    // Row annotations the user makes from the grid's right-click menu: a
+    // colour (`UrlMarkColor`) and a free-text note. Columns on `urls`
+    // rather than a side table, so sorting and filtering a large crawl by
+    // them costs no join; the crawler's upsert names the columns it
+    // writes, so a re-crawl leaves both alone. The partial index keeps
+    // "how many rows are annotated" (asked before a Clear) off the table.
+    up: (db) => {
+      const cols = new Set(
+        (db.prepare('PRAGMA table_info(urls)').all() as unknown as { name: string }[]).map(
+          (c) => c.name,
+        ),
+      );
+      if (!cols.has('mark_color')) db.exec('ALTER TABLE urls ADD COLUMN mark_color TEXT');
+      if (!cols.has('note')) db.exec('ALTER TABLE urls ADD COLUMN note TEXT');
+      db.exec(
+        `CREATE INDEX IF NOT EXISTS idx_urls_annotated ON urls(id)
+          WHERE mark_color IS NOT NULL OR note IS NOT NULL`,
+      );
+    },
+  },
 ];
 
 /** Schema version a fully migrated project carries. */

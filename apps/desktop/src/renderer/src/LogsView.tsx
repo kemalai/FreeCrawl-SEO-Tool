@@ -10,6 +10,7 @@ import {
 import clsx from 'clsx';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useTranslation } from 'react-i18next';
+import { foldForSearch } from './utils/searchFold.js';
 import type { LogEntry, LogLevel } from '@freecrawl/shared-types';
 import { writeTextToClipboard } from './utils/clipboard.js';
 
@@ -173,14 +174,14 @@ export function LogsView() {
 
   const visible = useMemo(() => {
     const minIdx = LEVEL_ORDER.indexOf(deferredMinLevel);
-    const filterLower = deferredFilter.trim().toLowerCase();
+    const filterLower = foldForSearch(deferredFilter.trim());
     if (minIdx === 0 && filterLower === '') return entries;
     return entries.filter((e) => {
       if (LEVEL_ORDER.indexOf(e.level) < minIdx) return false;
       if (filterLower === '') return true;
       return (
-        e.message.toLowerCase().includes(filterLower) ||
-        e.source.toLowerCase().includes(filterLower)
+        foldForSearch(e.message).includes(filterLower) ||
+        foldForSearch(e.source).includes(filterLower)
       );
     });
   }, [entries, deferredMinLevel, deferredFilter]);

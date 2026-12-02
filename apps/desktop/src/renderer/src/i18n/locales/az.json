@@ -2251,6 +2251,39 @@
       "paths": "Yollar",
       "userData": "İstifadəçi məlumatları",
       "logs": "Jurnallar"
+    },
+    "searchKeywords": {
+      "presets": "hazır seçimlər profil sürətli ətraflı yalnız mobil masaüstü aqressiv e-ticarət mağaza xəbər naşir əlçatanlıq idxal ixrac",
+      "mode": "rejim tarama rejimi tarama siyahı url siyahısı",
+      "crawler": "tarayıcı dərinlik maksimum hədd paralellik gözləmə müddəti gecikmə yenidən cəhd yönləndirmələri izlə xarici keçidlər avtomatik tap",
+      "spiderCrawl": "spider taraması tara saxla keçid növləri resurs keçidləri səhifə keçidləri şəkillər daxili xarici keçidlər səhifələmə alternativ mobil başlanğıc qovluq subdomenlər yanlış keçidlər sorğu sətri tarama davranışı",
+      "speed": "sürət ötürücülük paralellik axınlar işçilər saniyədə sorğu sürət limiti tarama gecikməsi gecikmə yavaşlatma yenidən cəhdlər",
+      "requests": "sorğular istifadəçi agenti qəbul edilən dil öz başlıqlarınız başlıqlar",
+      "filters": "daxil et kənarlaşdır kənarlaşdırma şablonları şablon filtr filtrlə",
+      "customSearch": "xüsusi axtarış axtarış termin açar söz alt sətir mətn",
+      "customExtraction": "xüsusi çıxarış çıxarış seçici atribut çıxarış qaydası qayda əlavə et",
+      "urlRewriting": "url əvəzləmə yenidən yazma normallaşdırma kiçik hərf sondaki kəsik kəsik sorğu parametrləri məcburi sil",
+      "auth": "autentifikasiya parol istifadəçi adı giriş forma ilə giriş sessiya başlıq",
+      "network": "şəbəkə proksi proksi profilləri uzantılar kənarlaşdır filtr yönləndirmə addım hədd",
+      "duplicates": "dublikatlar dublikat yaxın dublikat oxşar oxşarlıq məzmun hədd qruplaşdırma klaster barmaq izi məsafə",
+      "hardware": "avadanlıq prosessor yaddaş növbə hədd limit proses prioriteti prioritet resurs istifadəsi",
+      "webhook": "vebhuk bildiriş xəbərdar et mesaj formatı test mesajı tarama tamamlandı",
+      "content": "məzmun mətn mənbə görüntü saxla xam ölçü hədd zəif məzmun söz sayı mənbəyə bax",
+      "crawlAnalysis": "tarama təhlili təhlil taramadan sonra daxil olan keçidlər yönləndirmə zənciri dublikat səhifələmə problemlər yenidən hesabla keçid balı yandır söndür",
+      "issues": "problemlər yoxlamalar yoxlama filtrlə hamısını yandır hamısını söndür ciddiyyət kritik xəbərdarlıq məlumat yanlış pozitiv",
+      "advanced": "geniş səhifə başına maksimum keçid cavab vaxtı fayl ölçüsü url uzunluğu sorğu qovluq dərinliyi izlə səhifələmə yönləndirmə",
+      "cookies": "kukilər kuki sessiya rədd et qəbul et blokla üçüncü tərəf kuki qaydası",
+      "perHostUa": "host üzrə istifadəçi agenti subdomen mobil masaüstü şablon joker simvol",
+      "integrations": "inteqrasiyalar inteqrasiya api açarı xidmət hesabı giriş məlumatları süni intellekt seo məlumatı məhsuldarlıq analitika qoş",
+      "rendering": "render brauzer pəncərəsiz görüntü sahəsi mobil masaüstü gözləmə şərtləri gözləmə seçici resurs bloklaması şəkilləri blokla şriftlər skript ekran görüntüsü",
+      "performanceBudget": "məhsuldarlıq büdcəsi büdcə hədd hədləri cavab vaxtı səhifə ölçüsü çəki limit büdcəni aşan",
+      "storage": "saxlama yadda saxla qovluq kataloq layihə yer yol sənədlər disk toplu yadda saxlama fayl adları",
+      "reports": "hesabatlar brendinq loqo brend brend adı ağ etiket vurğu rəngi rəng hazırlayan",
+      "spelling": "orfoqrafiya qrammatika lüğət öz lüğətiniz nəzərə alma sözlər tələbkar qayda səviyyəsi",
+      "mcpServers": "mcp serverləri server model kontekst protokolu köməkçi süni intellekt alətlər agent alət icazələri icazə təsdiq",
+      "language": "dil interfeys dili lokalizasiya tərcümə ingilis dili azərbaycan dili",
+      "theme": "mövzu rəng mövzusu tünd açıq qaranlıq görünüş rejim",
+      "system": "sistem yaddaş sistem yaddaşı prosessor nüvələr versiya platforma iş müddəti yollar jurnallar istifadəçi məlumatları mühit"
     }
   },
   "logAnalyzer": {
@@ -2469,5 +2502,15 @@
     "usageReset": "Sıfırla",
     "usageNone": "Hələ qeydə alınmış sorğu yoxdur.",
     "usageHint": "Hər cavabın bildirdiyi token sayından bu kompüterdə hesablanır (Süni intellekt bölməsi və Köməkçi). Dəqiq rəqəm təchizatçınızın hesabıdır."
+  },
+  "marks": {
+    "noteTitle": "Qeyd",
+    "noteRows": "Bu qeydin saxlanacağı sətir: {{rows}}",
+    "noteReplaces": "Saxlamaq bu sətirlərin mövcud qeydlərini əvəz edir.",
+    "notePlaceholder": "Bu səhifədə nə edildi, nə qaldı…",
+    "noteSaveHint": "Saxlamaq üçün {{shortcut}}",
+    "noteHere": "Qeyd əlavə et…",
+    "removeColor": "Rəngi sil",
+    "markWith": "{{color}} ilə işarələ"
   }
 }

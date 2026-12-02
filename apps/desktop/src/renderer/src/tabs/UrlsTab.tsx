@@ -36,6 +36,7 @@ import type {
 } from '@freecrawl/shared-types';
 import { useAppStore, TAB_QUICK_FILTERS, type TabKey } from '../store.js';
 import { COLUMN_SPECS, columnId, type ColumnSpec } from './columns.js';
+import { NoteEditorHost } from '../components/RowAnnotations.js';
 import { useLazyUrlRows } from '../hooks/useLazyUrlRows.js';
 import { UrlGridCanvas } from '../grid/UrlGridCanvas.js';
 import { buildGridLayout, type GridHit } from '../grid/canvas-grid-layout.js';
@@ -555,6 +556,24 @@ export function UrlsTab() {
     refreshKey: dataVersion,
     isScrolling: () => scrollingRef.current,
   });
+
+  // A colour mark or a note changes nothing about which rows exist, so
+  // it does not go through `dataVersion` (which empties and re-fetches the
+  // table): the loaded rows take the new value in place, then the rows on
+  // screen are re-queried so a table sorted or filtered by Mark / Note
+  // settles into its new order.
+  const { patchRows, refreshVisible } = lazy;
+  useEffect(
+    () =>
+      window.freecrawl.onUrlAnnotationsChanged((event) => {
+        const fields: Partial<CrawlUrlRow> = {};
+        if (event.markColor !== undefined) fields.markColor = event.markColor;
+        if (event.note !== undefined) fields.note = event.note;
+        patchRows(new Set(event.urlIds), fields);
+        refreshVisible();
+      }),
+    [patchRows, refreshVisible],
+  );
 
   const activeClauseCount = filter
     ? filter.groups.reduce((n, g) => n + g.clauses.length, 0)
@@ -1153,6 +1172,7 @@ export function UrlsTab() {
       scope,
       urlIds,
       url: row.url,
+      urlId: row.id,
       cellCount: selectedCells.size,
       columnCount: selectedColumns.size,
     });
@@ -1644,6 +1664,9 @@ export function UrlsTab() {
         onClose={() => setFilterDialogOpen(false)}
         onApply={(f) => setFilter(f)}
       />
+
+      {/* The note editor the grid's right-click menu opens. */}
+      <NoteEditorHost />
 
       <ErrorBoundary context="ExportDialog">
         {exportDialogOpen && (

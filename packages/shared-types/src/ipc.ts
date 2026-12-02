@@ -21,6 +21,7 @@ import type {
   OverviewCounts,
   UrlCategory,
   UrlDetail,
+  UrlMarkColor,
   WebhookFormat,
 } from './crawl.js';
 import type { IntegrationsState } from './integrations.js';
@@ -169,6 +170,10 @@ export const IPC = {
   urlBulkContextMenu: 'url:bulk-context-menu',
   urlGridContextMenu: 'url:grid-context-menu',
   urlGridCopy: 'url:grid-copy',
+  urlMarkSet: 'url:mark-set',
+  urlNoteSet: 'url:note-set',
+  urlNoteEdit: 'url:note-edit',
+  urlAnnotationsChanged: 'url:annotations-changed',
   imagesQuery: 'images:query',
   brokenLinksQuery: 'broken-links:query',
   overviewGet: 'overview:get',
@@ -1256,6 +1261,8 @@ export interface UrlGridContextMenuInput {
   urlIds: number[];
   /** The right-clicked row's URL — used by the single-URL actions. */
   url: string;
+  /** The right-clicked row itself: its note is what "Edit Note…" opens with. */
+  urlId: number;
   /** Selected cell count, for the 'cells' scope menu label. */
   cellCount: number;
   /** Selected column count, for the 'columns' scope menu label. */
@@ -1271,6 +1278,51 @@ export interface UrlGridContextMenuInput {
  * copy whenever close won the race.
  */
 export type UrlGridCopyEvent = 'copy-selection';
+
+export interface UrlMarkSetInput {
+  urlIds: number[];
+  /** null removes the colour. */
+  color: UrlMarkColor | null;
+}
+
+export interface UrlNoteSetInput {
+  urlIds: number[];
+  /** null (or only whitespace) deletes the note. */
+  note: string | null;
+}
+
+/**
+ * Pushed to the renderer when the grid context menu's Add / Edit Note item
+ * is clicked: a native menu has nowhere to type, so the renderer opens the
+ * note editor for these rows. Pushed rather than returned for the reason
+ * given on {@link UrlGridCopyEvent}.
+ */
+export interface UrlNoteEditEvent {
+  /** Rows the saved note is written to, in display order. */
+  urlIds: number[];
+  /** The right-clicked row's URL, shown as the editor's subject. */
+  url: string;
+  /** That row's current note — what the editor opens with. */
+  note: string;
+}
+
+/**
+ * Pushed to the window after a colour mark or a note was written, from
+ * wherever — the context menu, the note editor, the URL Details panel —
+ * so an open view of those rows shows the stored value without a
+ * re-query. Carries only the field that changed.
+ */
+export interface UrlAnnotationsChangedEvent {
+  urlIds: number[];
+  markColor?: UrlMarkColor | null;
+  note?: string | null;
+}
+
+export interface ConfirmClearInput {
+  /** The user ticked "Don't ask me again" before. Honoured only while the
+   *  project has no colour marks or notes to lose. */
+  skip: boolean;
+}
 
 export interface ConfirmClearResult {
   confirmed: boolean;
@@ -2193,6 +2245,12 @@ export interface FreeCrawlApi {
   urlBulkContextMenu(input: UrlBulkContextMenuInput): Promise<void>;
   urlGridContextMenu(input: UrlGridContextMenuInput): Promise<void>;
   onUrlGridCopy(cb: (event: UrlGridCopyEvent) => void): () => void;
+  /** Colour-mark rows, or clear their mark. Resolves once written. */
+  urlMarkSet(input: UrlMarkSetInput): Promise<void>;
+  /** Set or delete the note on rows. Resolves once written. */
+  urlNoteSet(input: UrlNoteSetInput): Promise<void>;
+  onUrlNoteEdit(cb: (event: UrlNoteEditEvent) => void): () => void;
+  onUrlAnnotationsChanged(cb: (event: UrlAnnotationsChangedEvent) => void): () => void;
   imagesQuery(input: ImagesQueryInput): Promise<ImagesQueryResult>;
   brokenLinksQuery(input: BrokenLinksQueryInput): Promise<BrokenLinksQueryResult>;
   overviewGet(): Promise<OverviewCounts>;
@@ -2243,7 +2301,7 @@ export interface FreeCrawlApi {
    *  startup locale before React mounts. Raw BCP-47 tags — feed them to
    *  `resolveUiLanguage()` rather than comparing them directly. */
   systemLanguages(): readonly string[];
-  confirmClear(): Promise<ConfirmClearResult>;
+  confirmClear(input: ConfirmClearInput): Promise<ConfirmClearResult>;
   /** Snapshot of the live log ring. `ownerId` (a project window's
    *  webContents.id) scopes the result to that window's crawler entries plus
    *  app-global entries; omitted returns everything (primary/legacy view). */

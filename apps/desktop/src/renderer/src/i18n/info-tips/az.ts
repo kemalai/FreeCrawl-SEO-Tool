@@ -726,4 +726,10 @@ export const AZ_INFO_TIPS: Record<string, string> = {
     "Bu CSS seçicilərindən birinə uyğun gələn istənilən elementin içindəki keçidlər qeyd olunur, amma izlənmir — səhifələrin özünü xaric etmədən faset filtrlərinin və ya meqa menyunun taramanı doldurmasının qarşısını almağın yolu. Etibarsız seçici nəzərə alınmır.",
   ["The name every export's save dialog suggests. Tokens are filled in when you export: {report} = what is exported, {date} / {time} / {datetime} = now, {domain} = the crawled site, {project} = the project name. Characters that are not allowed in file names are replaced with a dash."]:
     "Hər ixracın saxlama pəncərəsinin təklif etdiyi ad. Tokenlər ixrac zamanı doldurulur: {report} = ixrac olunan, {date} / {time} / {datetime} = indiki an, {domain} = taranan sayt, {project} = layihənin adı. Fayl adlarında icazə verilməyən simvollar tire ilə əvəz olunur.",
+  ["The color you marked this row with from the right-click menu or the URL Details panel. It is your own marker, not crawl data: crawling the site again keeps it."]:
+    "Bu sətri sağ klik menyusundan və ya URL təfərrüatları panelindən işarələdiyiniz rəng. Tarama məlumatı deyil, sizin işarənizdir: saytı yenidən taramaq onu saxlayır.",
+  ["Your own note on this row, written from the right-click menu or the URL Details panel. Crawling the site again keeps it."]:
+    "Bu sətir üçün sağ klik menyusundan və ya URL təfərrüatları panelindən yazdığınız qeyd. Saytı yenidən taramaq onu saxlayır.",
+  ["Title rewritten, waiting for the developer"]:
+    "Başlıq yenidən yazıldı, proqramçı gözlənilir",
 };

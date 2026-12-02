@@ -10,7 +10,13 @@ import {
   type GridHit,
   type GridLayout,
 } from './canvas-grid-layout.js';
-import { cellPaint, CHANGED_MARKER_TITLE, GRID_COLORS, type CellPaint } from './url-cell-model.js';
+import {
+  cellPaint,
+  CHANGED_MARKER_TITLE,
+  GRID_COLORS,
+  MARK_COLORS,
+  type CellPaint,
+} from './url-cell-model.js';
 import { translateLabel } from '../i18n/labels.js';
 import { subscribeTheme } from '../theme.js';
 
@@ -42,6 +48,10 @@ const MARKER_GAP = 4;
 const BADGE_HEIGHT = 16;
 const BADGE_PAD = 6;
 const BADGE_RADIUS = 4;
+/** Width of the mark-colour stripe at the left edge of a marked row. */
+const MARK_STRIPE_WIDTH = 3;
+/** Side of the corner triangle that flags a row carrying a note. */
+const NOTE_FLAG_SIZE = 7;
 /** Width of the drop shadow at the right edge of the pinned strip. */
 const PINNED_SHADOW_WIDTH = 6;
 /** How long after the last scroll event the grid still counts as scrolling. */
@@ -168,6 +178,13 @@ export function UrlGridCanvas(props: UrlGridCanvasProps) {
     for (let r = rows.start; r <= rows.end; r++) {
       const i = r - rows.start;
       const y = rowY(r);
+      // The user's colour mark washes the whole row; selection and hover
+      // go over it, so a marked row still shows both.
+      const mark = rowOf[i]?.markColor ?? null;
+      if (mark !== null) {
+        ctx.fillStyle = MARK_COLORS[mark].tint;
+        ctx.fillRect(0, y, w, rowHeight);
+      }
       if (rowSelected[i]) {
         ctx.fillStyle = GRID_COLORS.rowSelected;
         ctx.fillRect(0, y, w, rowHeight);
@@ -194,6 +211,11 @@ export function UrlGridCanvas(props: UrlGridCanvasProps) {
         // Opaque base so scrolled cells never show through the strip.
         ctx.fillStyle = GRID_COLORS.background;
         ctx.fillRect(x, y, width, rowHeight);
+        const mark = row?.markColor ?? null;
+        if (mark !== null) {
+          ctx.fillStyle = MARK_COLORS[mark].tint;
+          ctx.fillRect(x, y, width, rowHeight);
+        }
         if (rowSelected[i]) {
           ctx.fillStyle = GRID_COLORS.rowSelected;
           ctx.fillRect(x, y, width, rowHeight);
@@ -286,12 +308,35 @@ export function UrlGridCanvas(props: UrlGridCanvasProps) {
       const y = rowY(r);
       ctx.fillStyle = GRID_COLORS.background;
       ctx.fillRect(0, y, layout.rowNumWidth, rowHeight);
+      const annotated = rowOf[i] ?? null;
+      const mark = annotated?.markColor ?? null;
+      if (mark !== null) {
+        ctx.fillStyle = MARK_COLORS[mark].tint;
+        ctx.fillRect(0, y, layout.rowNumWidth, rowHeight);
+      }
       if (rowSelected[i]) {
         ctx.fillStyle = GRID_COLORS.cellSelected;
         ctx.fillRect(0, y, layout.rowNumWidth, rowHeight);
       } else if (hover && hover.kind === 'rownum' && hover.rowIndex === r) {
         ctx.fillStyle = GRID_COLORS.rowNumHover;
         ctx.fillRect(0, y, layout.rowNumWidth, rowHeight);
+      }
+      // Over the selection tint, in the solid colour: which mark a row
+      // carries must stay readable while the row is selected.
+      if (mark !== null) {
+        ctx.fillStyle = MARK_COLORS[mark].solid;
+        ctx.fillRect(0, y, MARK_STRIPE_WIDTH, rowHeight - 1);
+      }
+      // A note: the folded corner a spreadsheet puts on a commented cell.
+      if (annotated?.note) {
+        const right = layout.rowNumWidth - 1;
+        ctx.fillStyle = GRID_COLORS.warn;
+        ctx.beginPath();
+        ctx.moveTo(right - NOTE_FLAG_SIZE, y);
+        ctx.lineTo(right, y);
+        ctx.lineTo(right, y + NOTE_FLAG_SIZE);
+        ctx.closePath();
+        ctx.fill();
       }
       ctx.font = fonts.mono;
       ctx.fillStyle = rowSelected[i] ? GRID_COLORS.selectedText : GRID_COLORS.rowNum;
@@ -360,7 +405,8 @@ export function UrlGridCanvas(props: UrlGridCanvasProps) {
   const tooltipFor = useCallback(
     (hit: GridHit, x: number): string => {
       const st = stateRef.current;
-      if (hit.kind === 'rownum') return st.rowNumTitle;
+      // The row-number cell is where a note is flagged, so it reads it out.
+      if (hit.kind === 'rownum') return st.rowAt(hit.rowIndex)?.note ?? st.rowNumTitle;
       if (hit.kind !== 'cell') return '';
       const row = st.rowAt(hit.rowIndex);
       const spec = st.columns[hit.colIdx];

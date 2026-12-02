@@ -114,6 +114,11 @@ import {
   type UrlBulkContextMenuInput,
   type UrlGridContextMenuInput,
   type UrlGridCopyEvent,
+  type UrlAnnotationsChangedEvent,
+  type UrlMarkSetInput,
+  type UrlNoteEditEvent,
+  type UrlNoteSetInput,
+  type ConfirmClearInput,
   type UrlContextMenuInput,
   type UrlDetail,
   type UrlDetailInput,
@@ -364,7 +369,8 @@ const api: FreeCrawlApi = {
     delete prefsCache[key];
     void ipcRenderer.invoke(IPC.prefsDelete, key);
   },
-  confirmClear: (): Promise<ConfirmClearResult> => ipcRenderer.invoke(IPC.confirmClear),
+  confirmClear: (input: ConfirmClearInput): Promise<ConfirmClearResult> =>
+    ipcRenderer.invoke(IPC.confirmClear, input),
   logsGetAll: (ownerId?: number): Promise<LogEntry[]> =>
     ipcRenderer.invoke(IPC.logsGetAll, ownerId),
   logsClear: (): Promise<void> => ipcRenderer.invoke(IPC.logsClear),
@@ -631,6 +637,13 @@ const api: FreeCrawlApi = {
   onError: (cb) => subscribe<string>(IPC.crawlError, cb),
   onMenuEvent: (cb) => subscribe<MenuEvent>(IPC.menuEvent, cb),
   onUrlGridCopy: (cb) => subscribe<UrlGridCopyEvent>(IPC.urlGridCopy, cb),
+  urlMarkSet: (input: UrlMarkSetInput): Promise<void> =>
+    ipcRenderer.invoke(IPC.urlMarkSet, input),
+  urlNoteSet: (input: UrlNoteSetInput): Promise<void> =>
+    ipcRenderer.invoke(IPC.urlNoteSet, input),
+  onUrlNoteEdit: (cb) => subscribe<UrlNoteEditEvent>(IPC.urlNoteEdit, cb),
+  onUrlAnnotationsChanged: (cb) =>
+    subscribe<UrlAnnotationsChangedEvent>(IPC.urlAnnotationsChanged, cb),
   editCopyNative: (): Promise<void> => ipcRenderer.invoke(IPC.editCopyNative),
   onDataChanged: (cb) => {
     const listener = (): void => cb();

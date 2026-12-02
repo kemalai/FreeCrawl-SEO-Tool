@@ -103,6 +103,7 @@ export const RU_LABELS: Record<string, string> = {
   Redirected: 'Перенаправлен',
   'Client Error': 'Ошибка клиента',
   'Server Error': 'Ошибка сервера',
+  'Skipped (private address)': 'Пропущен (частный адрес)',
 
   // Analytics detail panel
   Clicks: 'Клики',
@@ -832,4 +833,15 @@ export const RU_LABELS: Record<string, string> = {
   "Link Crawlability": "Доступность ссылки для обхода",
   "Crawlable": "Доступна для обхода",
   "Uncrawlable": "Недоступна для обхода",
+  // Row colour marks and notes (grid right-click menu)
+  "Mark": "Метка",
+  "Note": "Заметка",
+  "Red": "Красный",
+  "Orange": "Оранжевый",
+  "Yellow": "Жёлтый",
+  "Green": "Зелёный",
+  "Blue": "Синий",
+  "Purple": "Фиолетовый",
+  "Gray": "Серый",
+  "No color": "Без цвета",
 };
