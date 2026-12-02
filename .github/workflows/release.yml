@@ -82,7 +82,9 @@ jobs:
               apps/desktop/release/*.dmg
               apps/desktop/release/*.dmg.blockmap
               apps/desktop/release/*.zip
-          - os: ubuntu-latest
+          # Pinned: Playwright has no Chromium build for newer Ubuntu
+          # images yet, and an older base keeps the AppImage's glibc floor low.
+          - os: ubuntu-24.04
             build_script: build:linux
             build_args: ''
             artifact_name: linux-installer
