@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.1.8] — 2026-12-12
+
+### Added
+- Double-click or middle-click a URL in the table to open it in your browser (requested in #40).
+- Arrow keys move the table selection and Shift+arrow extends it, with the table scrolling to follow.
+
+### Changed
+- Percentages now follow your system's regional number format, like the counts already do.
+
+### Fixed
+- Compare With Project now works with saved project files and leaves the compared file unchanged.
+- Sites behind slow DNS are no longer reported as No Response, and an unknown domain now says the name was not found.
+- A crawl no longer pauses as "site not responding" when a site keeps sending broken or unusual answers.
+- On macOS, Sys Free now shows the memory the system can actually use instead of a misleadingly low figure.
+- On macOS, the app menu now shows FreeCrawl SEO Tool and the Edit, View and Window menus follow the interface language.
+- Open Recent no longer lists the same project twice on macOS.
+- Status texts for unusual server answers are shorter and clearer.
+
 ## [1.1.7] — 2026-12-02
 
 ### Added
