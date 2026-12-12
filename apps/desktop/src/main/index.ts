@@ -39,7 +39,8 @@ import {
 } from 'node:fs';
 import { copyFile, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
-import { totalmem, freemem, cpus, release } from 'node:os';
+import { totalmem, cpus, release } from 'node:os';
+import { systemAvailableMemory } from './system-memory.js';
 // Lives under src/main/assets (not resources/) on purpose: electron-vite
 // treats resources/ as the public dir and references it in place, which the
 // packaged app doesn't ship — assets/ files get copied into out/main/chunks.
@@ -354,7 +355,7 @@ import {
 } from './config-secrets.js';
 import { coerceAgentConfig } from './agent-config-input.js';
 import { ProjectDb, EXPENSIVE_ISSUE_DEFINITIONS } from '@freecrawl/db';
-import { buildAppMenu } from './menu.js';
+import { buildAppMenu, PRODUCT_NAME } from './menu.js';
 import { markSwatch } from './mark-swatch.js';
 import {
   L,
@@ -457,6 +458,8 @@ import {
   WriterUnavailableError,
 } from './db-writer-pool.js';
 import { upgradeProjectOffThread } from './project-upgrade.js';
+import { openCompareSource, NotAProjectError, type CompareSource } from './compare-source.js';
+import { recentProjectKey } from './recent-project-key.js';
 import { freezeWatchdog } from './freeze-watchdog.js';
 import { parserPool, ParserTimeoutError } from './parser-pool.js';
 import { parseHtml as inlineParseHtml } from '@freecrawl/core';
@@ -926,9 +929,13 @@ const headlessSessions = new Map<string, ProjectSession>();
  *  writer against the same file. */
 const sessionsByProjectPath = new Map<string, string>();
 
-/** Case-insensitive absolute-path key for the path→session index. */
+/** Case- and normalisation-insensitive absolute-path key for the
+ *  path→session index. Errs toward "same file": NFC folding matters on
+ *  macOS, where one name reaches the app in two Unicode spellings (see
+ *  recent-project-key.ts), and a false "same" only means attaching to the
+ *  open session instead of opening a second writer. */
 function projectPathKey(p: string): string {
-  return resolvePath(p).toLowerCase();
+  return resolvePath(p).normalize('NFC').toLowerCase();
 }
 
 /** Propagates the calling window's session through an IPC handler's async
@@ -2605,6 +2612,35 @@ function newWorkingDbPath(): string {
 }
 
 /**
+ * Run `fn` against the project at `filePath` for a Compare.
+ *
+ * The file is opened from a private working copy (see `openCompareSource`)
+ * that is listed as pending while it lives, so an Open Project finishing
+ * in another window does not sweep it away mid-compare. The copy is
+ * deleted afterwards whatever `fn` does.
+ */
+async function withCompareSource<T>(filePath: string, fn: (db: ProjectDb) => T): Promise<T> {
+  const workingPath = newWorkingDbPath();
+  pendingWorkingPaths.add(workingPath);
+  try {
+    let source: CompareSource;
+    try {
+      source = await openCompareSource(filePath, workingPath);
+    } catch (err) {
+      if (err instanceof NotAProjectError) throw new Error(L().errNotAProject);
+      throw err;
+    }
+    try {
+      return fn(source.db);
+    } finally {
+      await source.dispose();
+    }
+  } finally {
+    pendingWorkingPaths.delete(workingPath);
+  }
+}
+
+/**
  * Every working copy a live session in this process is currently using.
  *
  * Both sweeps must honour ALL of them. The mid-session sweep on Open
@@ -2770,11 +2806,7 @@ async function confirmReplaceUnsaved(s: ProjectSession): Promise<boolean> {
 
 async function openProjectInSession(s: ProjectSession, documentPath: string): Promise<void> {
   const format = detectProjectFormat(documentPath);
-  if (format === 'unknown') {
-    throw new Error(
-      'This file is not a FreeCrawl project (unrecognised format). It may be corrupt or a different file type.',
-    );
-  }
+  if (format === 'unknown') throw new Error(L().errNotAProject);
 
   const workingPath = newWorkingDbPath();
   logger.log(
@@ -3338,20 +3370,6 @@ function getRecentProjects(): string[] {
     .filter((e) => !e.archived)
     .map((e) => e.path)
     .slice(0, 10);
-}
-
-/**
- * Identity of a recent-projects entry. `resolve` unifies separators and
- * `..` segments — a path an MCP agent passes, or one typed by hand, can use
- * `/` on Windows — so the same file no longer shows up twice. Windows
- * compares paths case-insensitively; macOS and Linux keep the exact path,
- * since either can sit on a case-sensitive volume.
- */
-function recentProjectKey(filePath: string): string {
-  const full = resolvePath(filePath);
-  if (process.platform === 'win32') return full.toLowerCase();
-  if (process.platform === 'darwin') return full;
-  return full;
 }
 
 function pushRecentProject(filePath: string, isoNow?: string): void {
@@ -5135,7 +5153,8 @@ function registerIpc(): void {
       external: mu.external,
       arrayBuffers: mu.arrayBuffers,
       systemTotal: totalmem(),
-      systemFree: freemem(),
+      // Available, not merely free — see system-memory.ts (macOS).
+      systemFree: systemAvailableMemory(),
       urlsCrawled,
     };
   });
@@ -9046,21 +9065,18 @@ function registerIpc(): void {
     'compare-load': async (input) => {
       const i = input as CompareLoadInput;
       if (!i.filePath) throw new Error('filePath is required (MCP cannot open dialogs).');
-      // read-only: never create or mutate the compared file (see the IPC
-      // compare-load handler for the full rationale).
-      const otherDb = new ProjectDb(i.filePath, { readOnly: true });
-      try {
-        const summary = compareCrawls(getDb(), otherDb);
-        return {
-          filePath: i.filePath,
-          totalA: summary.totalA,
-          totalB: summary.totalB,
-          counts: summary.counts,
-          samples: summary.samples,
-        };
-      } finally {
-        otherDb.close?.();
-      }
+      // Same path as the IPC handler: a private working copy, so the
+      // compared file is never created, migrated or locked.
+      const summary = await withCompareSource(i.filePath, (otherDb) =>
+        compareCrawls(getDb(), otherDb),
+      );
+      return {
+        filePath: i.filePath,
+        totalA: summary.totalA,
+        totalB: summary.totalB,
+        counts: summary.counts,
+        samples: summary.samples,
+      };
     },
 
     'schedule-get': async () => {
@@ -11524,25 +11540,16 @@ ${L.dlgConfirmClearMarks.replace('{n}', annotated.toLocaleString())}`
         }
         filePath = res.filePaths[0]!;
       }
-      // Open the *other* project read-only. Passing no options opened it in
-      // WRITER mode: node:sqlite CREATES a missing file (an arbitrary-file
-      // -create primitive reachable from the renderer/MCP) and, on an
-      // existing file, runs migrations + takes a write lock — silently
-      // rewriting a project the user only meant to diff against. readOnly
-      // requires the file to exist and never mutates it.
-      const otherDb = new ProjectDb(filePath, { readOnly: true });
-      try {
-        const summary = compareCrawls(getDb(), otherDb);
-        return {
-          filePath,
-          totalA: summary.totalA,
-          totalB: summary.totalB,
-          counts: summary.counts,
-          samples: summary.samples,
-        };
-      } finally {
-        otherDb.close();
-      }
+      const summary = await withCompareSource(filePath, (otherDb) =>
+        compareCrawls(getDb(), otherDb),
+      );
+      return {
+        filePath,
+        totalA: summary.totalA,
+        totalB: summary.totalB,
+        counts: summary.counts,
+        samples: summary.samples,
+      };
     },
   );
 
@@ -11586,6 +11593,16 @@ logger.log('info', 'main', `App bootstrap — Node ${process.version} on ${proce
 // Before any window exists, so every renderer this process ever creates is
 // covered — including the popups and any window added later.
 installWebContentsPolicy();
+
+// The product name, before any menu, window or dialog reads `app.name`.
+// package.json's `name` is the workspace id, so macOS showed "About /
+// Hide / Quit @freecrawl/desktop". Electron fixed the userData path from
+// the original name before this file ran, so profiles, settings and the
+// single-instance lock stay exactly where they were.
+app.setName(PRODUCT_NAME);
+if (process.platform === 'darwin') {
+  app.setAboutPanelOptions({ applicationName: PRODUCT_NAME, applicationVersion: app.getVersion() });
+}
 
 // Single-instance guard. Without this, double-clicking the launcher
 // shortcut while the app is already open spawns a second Electron

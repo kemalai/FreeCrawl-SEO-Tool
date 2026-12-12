@@ -1,5 +1,6 @@
 import dns from 'node:dns';
 import crypto from 'node:crypto';
+import { isIP } from 'node:net';
 import {
   Agent,
   ProxyAgent,
@@ -27,6 +28,45 @@ let directMode = false;
 export function directModeLookup(): ReturnType<typeof createResilientLookup> | null {
   return directMode ? sharedResilientLookup : null;
 }
+/**
+ * A connector that resolves the hostname BEFORE the connect timeout starts.
+ *
+ * undici arms its connect timeout (10 s) before the socket's DNS lookup
+ * runs, so a slow lookup ate the time meant for TCP + TLS: a host whose
+ * name took 9 s to resolve had 1 s left to connect and was recorded as
+ * "Connect Timeout" — a reachable site reported as No Response. Resolving
+ * first warms the resolver's cache, so the lookup inside the connect is
+ * instant and the timeout measures the connection alone. The request as a
+ * whole stays bounded by the crawl's own request timeout.
+ */
+function resolveThenConnect(
+  lookup: ReturnType<typeof createResilientLookup>,
+  opts: {
+    rejectUnauthorized?: boolean;
+    autoSelectFamily?: boolean;
+    autoSelectFamilyAttemptTimeout?: number;
+  },
+): buildConnector.connector {
+  // undici types BuildOptions as Node's TcpNetConnectOpts, which demands a
+  // `port` that only exists per connection (undici supplies it there), and
+  // types `lookup` more narrowly than Node's dns.lookup signature it calls.
+  const connect = buildConnector({ ...opts, lookup } as unknown as buildConnector.BuildOptions);
+  return (options, callback) => {
+    const host = options.hostname.replace(/^\[|\]$/g, '');
+    if (!host || isIP(host) !== 0) {
+      connect(options, callback);
+      return;
+    }
+    lookup(host, { all: true }, (err: NodeJS.ErrnoException | null) => {
+      if (err) {
+        callback(err, null);
+        return;
+      }
+      connect(options, callback);
+    });
+  };
+}
+
 /** Lazily-built dispatcher with certificate verification disabled — used ONLY
  *  as a last-resort retry when an EXTERNAL link fails TLS chain verification
  *  (incomplete chain that browsers complete via AIA fetching but Node does
@@ -129,15 +169,13 @@ export function initHttpClient(opts: { proxyOverride?: string; onDnsEvent?: DnsR
     keepAliveMaxTimeout: 120_000,
     headersTimeout: 10_000,
     bodyTimeout: 30_000,
-    connect: {
-      // 3-tier resilient lookup matches Node's dns.lookup signature,
-      // which is compatible with undici at runtime but the typings diverge.
-      lookup: lookup as never,
+    // 3-tier resilient lookup, resolved before the connect timeout starts.
+    connect: resolveThenConnect(lookup, {
       // Happy Eyeballs — prevents a broken AAAA route from stalling the
       // entire crawl on dual-stack hosts.
       autoSelectFamily: true,
       autoSelectFamilyAttemptTimeout: 250,
-    },
+    }),
   });
 
   setGlobalDispatcher(agent);
@@ -201,12 +239,11 @@ export function buildLenientDispatcher(): Agent | null {
     keepAliveMaxTimeout: 30_000,
     headersTimeout: 10_000,
     bodyTimeout: 30_000,
-    connect: {
-      lookup: sharedResilientLookup as never,
+    connect: resolveThenConnect(sharedResilientLookup, {
       rejectUnauthorized: false,
       autoSelectFamily: true,
       autoSelectFamilyAttemptTimeout: 250,
-    },
+    }),
   });
   return lenientDispatcher;
 }
@@ -340,11 +377,16 @@ export function formatFetchError(err: unknown): string {
   while (current && !seen.has(current)) {
     seen.add(current);
     if (current instanceof Error) {
-      const e = current as Error & { code?: string };
-      const tag = e.code ?? e.name ?? 'Error';
-      const msg = e.message || '(no message)';
-      parts.push(e.code ? `${tag} ${msg}` : msg);
-      current = (e as { cause?: unknown }).cause;
+      // Only string codes are error identifiers (ECONNRESET, UND_ERR_…).
+      // A DOMException carries a legacy NUMERIC code — AbortError's is 20 —
+      // which used to come out as "20 This operation was aborted".
+      const raw = (current as Error & { code?: unknown }).code;
+      const code = typeof raw === 'string' && raw !== '' ? raw : undefined;
+      // Node's assert() puts the failing expression on its own lines; a
+      // status cell or log line wants one line.
+      const msg = (current.message || '(no message)').replace(/\s*\n\s*/g, ' ').trim();
+      parts.push(code ? `${code} ${msg}` : msg);
+      current = (current as { cause?: unknown }).cause;
     } else {
       parts.push(String(current));
       break;
@@ -384,6 +426,19 @@ export function formatFetchError(err: unknown): string {
   if (/UND_ERR_BODY_TIMEOUT/.test(chain)) {
     return `${chain}  (server stopped sending the response body — slow upstream, drip-throttling, or WAF; raising Timeout (ms) in Settings may help)`;
   }
+  // undici refuses a final 1xx status: it never sends `Expect: 100-continue`
+  // or an Upgrade request, so a 100 is answered with "bad response" and a
+  // 101 trips an internal assert. Both are the server answering a plain GET
+  // with an interim status — nothing on this machine reset anything.
+  if (/UND_ERR_SOCKET bad response/.test(chain)) {
+    return `${chain}  (the server answered with an interim 1xx status such as 100 Continue instead of a final response — a server-side misconfiguration; the page cannot be fetched as-is)`;
+  }
+  if (
+    /UND_ERR_SOCKET bad upgrade/.test(chain) ||
+    (/ERR_ASSERTION/.test(chain) && /assert\(upgrade\)/.test(chain))
+  ) {
+    return `${chain}  (the server answered 101 Switching Protocols to a plain request that asked for no protocol upgrade — a server-side misconfiguration; the page cannot be fetched as-is)`;
+  }
   if (/UND_ERR_SOCKET|ECONNRESET|EPIPE/.test(chain)) {
     return `${chain}  (connection reset by remote — often antivirus / firewall TLS inspection or anti-bot drop; whitelist FreeCrawl in your security software)`;
   }
@@ -403,6 +458,76 @@ export function formatFetchError(err: unknown): string {
     return `${chain}  (request was aborted — typically the per-request Timeout (ms) elapsed before headers were received; raise Timeout in Settings if the site is slow)`;
   }
   return chain;
+}
+
+/** TLS certificate verdicts: the server sent a certificate the client rejected. */
+const CERT_REJECTED_CODES = new Set([
+  'CERT_HAS_EXPIRED',
+  'CERT_NOT_YET_VALID',
+  'CERT_REVOKED',
+  'CERT_UNTRUSTED',
+  'CERT_SIGNATURE_FAILURE',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'HOSTNAME_MISMATCH',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+]);
+
+/**
+ * True when a failed fetch still got an answer from the server — one the
+ * client cannot use, but an answer: a 1xx or 101 as the final response, a
+ * 407, malformed HTTP, plain HTTP (or a TLS alert / a certificate) on a
+ * TLS connection, a body that breaks its own Content-Length. Such a server
+ * is up, so the crawl's "host stopped responding" pause must not count it
+ * (found on the Mac, 2026-12-12: crawler-test.com's deliberately broken
+ * status pages paused a healthy crawl). Timeouts, refused / reset
+ * connections and DNS failures are not answers and return false; so does
+ * anything unrecognised, which keeps counting as before.
+ */
+export function isServerAnswerError(err: unknown): boolean {
+  const seen = new Set<unknown>();
+  let current: unknown = err;
+  while (current instanceof Error && !seen.has(current)) {
+    seen.add(current);
+    const raw = (current as Error & { code?: unknown }).code;
+    const code = typeof raw === 'string' ? raw : '';
+    const msg = current.message ?? '';
+    // 101 Switching Protocols to a request that asked for no upgrade —
+    // without upgrade headers undici's assert trips, with them it is a
+    // "bad upgrade".
+    if (code === 'ERR_ASSERTION' && /\bupgrade\b/.test(msg)) return true;
+    // "bad response": an interim 1xx (100 Continue) where the final
+    // response belongs.
+    if (code === 'UND_ERR_SOCKET' && /^bad (response|upgrade)$/i.test(msg)) return true;
+    // llhttp rejected what the server sent. undici's HTTPParserError
+    // carries an HPE_* code only for some parse failures (not for "Expected
+    // HTTP/"), so the error's name is the reliable mark.
+    if (current.name === 'HTTPParserError' || code.startsWith('HPE_')) return true;
+    if (code === 'UND_ERR_RES_CONTENT_LENGTH_MISMATCH' || code === 'UND_ERR_RES_EXCEEDED_MAX_SIZE') {
+      return true;
+    }
+    // OpenSSL read the server's bytes and rejected them: plain HTTP on the
+    // TLS port (WRONG_VERSION_NUMBER), a handshake alert, a bad record.
+    if (code.startsWith('ERR_SSL_') || CERT_REJECTED_CODES.has(code)) return true;
+    const cause = (current as { cause?: unknown }).cause;
+    // fetch() turns a 407 into a reason-less "network error": the outer
+    // "fetch failed" TypeError wraps a bare Error with no message and no
+    // code. Every failure that happens before an answer carries one.
+    if (
+      current instanceof TypeError &&
+      current.message === 'fetch failed' &&
+      cause instanceof Error &&
+      cause.message === '' &&
+      (cause as Error & { code?: unknown }).code === undefined &&
+      (cause as { cause?: unknown }).cause === undefined
+    ) {
+      return true;
+    }
+    current = cause;
+  }
+  return false;
 }
 
 /**

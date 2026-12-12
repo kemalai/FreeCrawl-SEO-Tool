@@ -12,6 +12,7 @@ import type {
 } from '@freecrawl/shared-types';
 import { useAppStore } from '../store.js';
 import { translateLabel } from '../i18n/labels.js';
+import { formatPercent } from '../utils/formatPercent.js';
 
 // Register the dagre (Sugiyama layered DAG) layout extension once at module
 // load. Wrapped because Vite HMR can re-evaluate this module and cytoscape
@@ -1704,7 +1705,7 @@ function NodeSummaryCard({
     },
     {
       label: t('viz.cardPctTotal', { defaultValue: '% of Total' }),
-      value: `${pctOfTotal.toFixed(2)}%`,
+      value: formatPercent(pctOfTotal / 100),
       mono: true,
     },
     {

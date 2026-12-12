@@ -87,6 +87,9 @@ export interface UrlGridCanvasProps {
   onHit: (hit: GridHit) => void;
   onMouseDown: (hit: GridHit, e: React.MouseEvent) => void;
   onContextMenu: (hit: GridHit, e: React.MouseEvent) => void;
+  onDoubleClick: (hit: GridHit, e: React.MouseEvent) => void;
+  /** Any non-primary button click — the middle button is `e.button === 1`. */
+  onAuxClick: (hit: GridHit, e: React.MouseEvent) => void;
 }
 
 interface Fonts {
@@ -579,6 +582,16 @@ export function UrlGridCanvas(props: UrlGridCanvasProps) {
     props.onContextMenu(hitAt(e.clientX - rect.left, e.clientY - rect.top), e);
   };
 
+  const onDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>): void => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    props.onDoubleClick(hitAt(e.clientX - rect.left, e.clientY - rect.top), e);
+  };
+
+  const onAuxClick = (e: React.MouseEvent<HTMLCanvasElement>): void => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    props.onAuxClick(hitAt(e.clientX - rect.left, e.clientY - rect.top), e);
+  };
+
   return (
     <>
       <div
@@ -602,6 +615,8 @@ export function UrlGridCanvas(props: UrlGridCanvasProps) {
           onMouseLeave={onMouseLeave}
           onMouseDown={onMouseDown}
           onContextMenu={onContextMenu}
+          onDoubleClick={onDoubleClick}
+          onAuxClick={onAuxClick}
         />
       </div>
       {/* Scroll height for the rows the canvas draws. */}

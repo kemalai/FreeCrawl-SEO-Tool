@@ -14,6 +14,7 @@ import {
 import { useAppStore } from '../store.js';
 import { translateLabel } from '../i18n/labels.js';
 import { foldForSearch } from '../utils/searchFold.js';
+import { formatPercent } from '../utils/formatPercent.js';
 
 interface Node {
   key: string;
@@ -456,7 +457,7 @@ const TreeNode = memo(function TreeNode({
             <span className="w-14 text-right font-mono tabular-nums text-surface-500">
               {(() => {
                 const base = node.percentBase ?? total;
-                return base > 0 ? ((node.count / base) * 100).toFixed(2) + '%' : '—';
+                return base > 0 ? formatPercent(node.count / base) : '—';
               })()}
             </span>
           </>

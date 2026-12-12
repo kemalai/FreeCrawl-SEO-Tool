@@ -393,6 +393,18 @@ export function cellText(row: CrawlUrlRow, spec: ColumnSpec, lang: string): stri
 }
 
 /**
+ * Issue #40 — the web address a cell points at, for opening it in the
+ * browser on double-click or middle-click: the row's own URL in the URL
+ * column, or the cell's value wherever that is an absolute http(s) URL
+ * (Canonical, Redirect URL, …). A title or a status code points nowhere.
+ */
+export function cellLinkUrl(row: CrawlUrlRow, spec: ColumnSpec, lang: string): string | null {
+  if (spec.key === 'url') return row.url;
+  const text = cellText(row, spec, lang).trim();
+  return /^https?:\/\/\S+$/i.test(text) ? text : null;
+}
+
+/**
  * Flatten the `extraction_results` `{ruleName: value}` map into one compact
  * line for the table cell. Single rule → the value alone; multiple rules →
  * `name: value` pairs joined by " · ". Arrays (multi: all/concat) join with

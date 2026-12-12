@@ -121,6 +121,38 @@ export interface MenuLabels {
   checkForUpdatesTooltip: string;
   about: string;
 
+  // ── Native menu roles ──
+  // A role item without a label keeps Electron's built-in English text in
+  // every language, so each role the menus use gets a label here. `{name}`
+  // → the product name.
+  appMenuAbout: string;
+  appMenuServices: string;
+  appMenuHide: string;
+  appMenuHideOthers: string;
+  appMenuShowAll: string;
+  appMenuQuit: string;
+  editUndo: string;
+  editRedo: string;
+  editCut: string;
+  editPaste: string;
+  editPasteAndMatchStyle: string;
+  editDelete: string;
+  editSelectAll: string;
+  viewReload: string;
+  viewActualSize: string;
+  viewZoomIn: string;
+  viewZoomOut: string;
+  window: string;
+  windowMinimize: string;
+  windowZoom: string;
+  windowBringAllToFront: string;
+  windowClose: string;
+  /** File ▸ Exit on Windows; `fileQuit` is the Linux wording. */
+  fileExit: string;
+  fileQuit: string;
+  /** Open / Compare on a file that is neither a project archive nor a database. */
+  errNotAProject: string;
+
   // ── Right-click context menus (URL table) ──
   ctxCopy: string;
   ctxOpenInBrowser: string;

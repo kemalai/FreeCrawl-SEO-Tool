@@ -40,7 +40,7 @@ import { NoteEditorHost } from '../components/RowAnnotations.js';
 import { useLazyUrlRows } from '../hooks/useLazyUrlRows.js';
 import { UrlGridCanvas } from '../grid/UrlGridCanvas.js';
 import { buildGridLayout, type GridHit } from '../grid/canvas-grid-layout.js';
-import { cellText } from '../grid/url-cell-model.js';
+import { cellLinkUrl, cellText } from '../grid/url-cell-model.js';
 import { AdvancedFilterDialog } from '../components/AdvancedFilterDialog.js';
 import { DuplicatesGroupedView } from '../components/DuplicatesGroupedView.js';
 import { UrlTreeView } from '../components/UrlTreeView.js';
@@ -61,6 +61,13 @@ import {
 } from '../utils/clipboard.js';
 
 const ROW_HEIGHT = 24;
+/** Row / column step per arrow key in the table. */
+const ARROW_STEPS: Readonly<Record<string, readonly [number, number]>> = {
+  ArrowUp: [-1, 0],
+  ArrowDown: [1, 0],
+  ArrowLeft: [0, -1],
+  ArrowRight: [0, 1],
+};
 const HEADER_HEIGHT = 28;
 const MIN_COL_WIDTH = 48;
 const ROW_NUM_DEFAULT_WIDTH = 56;
@@ -218,6 +225,10 @@ export function UrlsTab() {
   const [selectedColumns, setSelectedColumns] = useState<Set<number>>(new Set());
   const selectionAnchor = useRef<number | null>(null);
   const cellAnchor = useRef<{ col: number; index: number } | null>(null);
+  /** The moving end of a selection (the anchor is the fixed end): where the
+   *  last click, drag or arrow key left it. Arrow keys step from here. */
+  const cellCursor = useRef<{ col: number; index: number } | null>(null);
+  const rowCursor = useRef<number | null>(null);
   // Mouse-drag selection. Null when no drag in progress. `base*` holds the
   // snapshot from the moment the drag began so Ctrl+drag can union the
   // drag range with what was already picked.
@@ -650,11 +661,13 @@ export function UrlsTab() {
     setSelectedCells(new Set());
     setSelectedColumns(new Set());
     cellAnchor.current = null;
+    cellCursor.current = null;
   };
 
   const clearRow = () => {
     setSelectedIds(new Set());
     selectionAnchor.current = null;
+    rowCursor.current = null;
   };
 
   const handleRowClick = (rowId: number, rowIndex: number, e: React.MouseEvent) => {
@@ -662,6 +675,7 @@ export function UrlsTab() {
     // selection because row and cell selections are mutually exclusive
     // semantically (row → "this URL as a record", cell → "this value").
     clearCellAndColumn();
+    rowCursor.current = rowIndex;
     const clicked = lazy.rowAt(rowIndex);
     if (clicked) rememberRow(rowIndex, clicked);
     if (e.shiftKey && selectionAnchor.current !== null) {
@@ -710,6 +724,7 @@ export function UrlsTab() {
     // and click a single cell, the column selection collapses to that cell.
     clearRow();
     setSelectedColumns(new Set());
+    cellCursor.current = { col: colIdx, index: rowIndex };
 
     const k = `${rowId}:${colIdx}`;
     const clicked = lazy.rowAt(rowIndex);
@@ -786,6 +801,7 @@ export function UrlsTab() {
       if (!d || d.kind !== 'cell') return;
       d.idx = toIdx;
       d.col = toCol;
+      cellCursor.current = { col: toCol, index: toIdx };
       const loR = Math.min(d.anchorIdx, toIdx);
       const hiR = Math.max(d.anchorIdx, toIdx);
       const loC = Math.min(d.anchorCol, toCol);
@@ -811,6 +827,7 @@ export function UrlsTab() {
       const d = dragRef.current;
       if (!d || d.kind !== 'row') return;
       d.idx = toIdx;
+      rowCursor.current = toIdx;
       const lo = Math.min(d.anchorIdx, toIdx);
       const hi = Math.max(d.anchorIdx, toIdx);
       const next = new Set(d.baseIds);
@@ -1184,6 +1201,17 @@ export function UrlsTab() {
   // cells used to call runs unchanged.
 
   const onGridMouseDown = (hit: GridHit, e: React.MouseEvent): void => {
+    // The middle button opens a link (onGridAuxClick); without this,
+    // Chromium on Windows / Linux starts autoscroll mode on the container.
+    if (e.button === 1) {
+      e.preventDefault();
+      return;
+    }
+    // Arrow keys reach the table only while it has focus. The drag
+    // handlers preventDefault this mousedown, which also stops the browser
+    // from moving focus, so claim it explicitly — out of the search box,
+    // say, whose caret would otherwise eat the arrows.
+    scrollRef.current?.focus({ preventScroll: true });
     if (hit.kind === 'rownum') {
       const row = lazy.rowAt(hit.rowIndex);
       if (row) beginRowDrag(row.id, hit.rowIndex, e);
@@ -1210,6 +1238,130 @@ export function UrlsTab() {
     const row = lazy.rowAt(hit.rowIndex);
     if (!row) return;
     handleContextMenu(row, hit.rowIndex, hit.kind === 'cell' ? hit.colIdx : null, e);
+  };
+
+  // ──────── Open in browser (issue #40) ────────
+  // Double-click or middle-click a cell holding a URL to open it, the same
+  // as the context menu's Open in Browser. Cmd/Ctrl+click stays "add to the
+  // selection". `window.open` is routed by main's window-open handler,
+  // which hands http(s) URLs to the system browser and opens no window.
+
+  const linkAt = (hit: GridHit): string | null => {
+    if (hit.kind !== 'cell') return null;
+    const row = lazy.rowAt(hit.rowIndex);
+    const spec = columns[hit.colIdx];
+    return row && spec ? cellLinkUrl(row, spec, lang) : null;
+  };
+
+  const onGridDoubleClick = (hit: GridHit, e: React.MouseEvent): void => {
+    // A modified double-click is a selection gesture, not "open".
+    if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+    const url = linkAt(hit);
+    if (url) window.open(url, '_blank');
+  };
+
+  const onGridAuxClick = (hit: GridHit, e: React.MouseEvent): void => {
+    if (e.button !== 1) return;
+    e.preventDefault();
+    const url = linkAt(hit);
+    if (url) window.open(url, '_blank');
+  };
+
+  // ──────── Keyboard navigation ────────
+
+  /** Scroll so row `index` — and data column `col`, unless it is pinned —
+   *  is fully in view below the sticky header and right of the pinned strip. */
+  const ensureVisible = (index: number, col: number | null): void => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const top = index * ROW_HEIGHT;
+    const viewH = el.clientHeight - HEADER_HEIGHT;
+    if (top < el.scrollTop) el.scrollTop = top;
+    else if (top + ROW_HEIGHT > el.scrollTop + viewH) el.scrollTop = top + ROW_HEIGHT - viewH;
+    const c = col === null ? undefined : gridLayout.columns[col];
+    if (c && !c.pinned) {
+      const maxLeft = c.x - gridLayout.pinnedWidth;
+      const minLeft = c.x + c.width - el.clientWidth;
+      if (el.scrollLeft > maxLeft) el.scrollLeft = maxLeft;
+      else if (el.scrollLeft < minLeft) el.scrollLeft = Math.min(minLeft, maxLeft);
+    }
+  };
+
+  /**
+   * Arrow keys move the selection; Shift+arrow extends it from the anchor.
+   * A row selection moves up and down; a cell selection in all four
+   * directions (Shift grows a rectangle, like a drag). With nothing
+   * selected, the first arrow picks the first cell.
+   */
+  const onGridKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    // Only keys aimed at the table itself, not at an input in its header.
+    if (e.target !== e.currentTarget) return;
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const step = ARROW_STEPS[e.key];
+    if (!step) return;
+    const total = lazy.total;
+    if (total === 0 || columns.length === 0) return;
+    e.preventDefault();
+    const [dRow, dCol] = step;
+    const clampRow = (i: number) => Math.max(0, Math.min(total - 1, i));
+    const clampCol = (c: number) => Math.max(0, Math.min(columns.length - 1, c));
+
+    if (selectedIds.size > 0 && selectedCells.size === 0) {
+      if (dRow === 0) return;
+      const to = clampRow((rowCursor.current ?? selectionAnchor.current ?? 0) + dRow);
+      ensureVisible(to, null);
+      const target = lazy.rowAt(to);
+      // Not loaded yet: the scroll above fetches it; the next press moves.
+      if (!target) return;
+      rowCursor.current = to;
+      const anchor = selectionAnchor.current;
+      if (e.shiftKey && anchor !== null) {
+        const next = new Set<number>();
+        for (let i = Math.min(anchor, to); i <= Math.max(anchor, to); i++) {
+          const r = lazy.rowAt(i);
+          if (r) {
+            next.add(r.id);
+            rememberRow(i, r);
+          }
+        }
+        setSelectedIds(next);
+      } else {
+        setSelectedIds(new Set([target.id]));
+        selectionAnchor.current = to;
+        rememberRow(to, target);
+      }
+      setSelectedUrlId(target.id);
+      return;
+    }
+
+    const cur = selectedCells.size > 0 ? (cellCursor.current ?? cellAnchor.current) : null;
+    const to = cur
+      ? { index: clampRow(cur.index + dRow), col: clampCol(cur.col + dCol) }
+      : { index: 0, col: 0 };
+    ensureVisible(to.index, to.col);
+    const target = lazy.rowAt(to.index);
+    if (!target) return;
+    if (selectedIds.size > 0) clearRow();
+    if (selectedColumns.size > 0) setSelectedColumns(new Set());
+    cellCursor.current = to;
+    const anchor = cellAnchor.current;
+    if (e.shiftKey && cur && anchor) {
+      const next = new Set<string>();
+      for (let i = Math.min(anchor.index, to.index); i <= Math.max(anchor.index, to.index); i++) {
+        const r = lazy.rowAt(i);
+        if (!r) continue;
+        rememberRow(i, r);
+        for (let c = Math.min(anchor.col, to.col); c <= Math.max(anchor.col, to.col); c++) {
+          next.add(`${r.id}:${c}`);
+        }
+      }
+      setSelectedCells(next);
+    } else {
+      setSelectedCells(new Set([`${target.id}:${to.col}`]));
+      cellAnchor.current = { col: to.col, index: to.index };
+      rememberRow(to.index, target);
+    }
+    setSelectedUrlId(target.id);
   };
 
   const startResize = (colKey: string, startWidth: number, clientX: number) => {
@@ -1443,8 +1595,11 @@ export function UrlsTab() {
       ) : (
       <div
         ref={scrollRef}
-        className="relative flex-1 select-none overflow-auto"
+        // Focusable (not tabbable) so arrow keys reach onGridKeyDown.
+        tabIndex={-1}
+        className="relative flex-1 select-none overflow-auto outline-none"
         onMouseDown={() => markGridActive(GRID_ID)}
+        onKeyDown={onGridKeyDown}
       >
         <div style={{ minWidth: totalWidth, width: '100%' }}>
           {/* Header row */}
@@ -1560,6 +1715,8 @@ export function UrlsTab() {
             onHit={onGridHit}
             onMouseDown={onGridMouseDown}
             onContextMenu={onGridContextMenu}
+            onDoubleClick={onGridDoubleClick}
+            onAuxClick={onGridAuxClick}
           />
         </div>
 

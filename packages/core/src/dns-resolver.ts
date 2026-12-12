@@ -43,7 +43,12 @@ import type { LookupOptions } from 'node:dns';
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const ERROR_CACHE_TTL_MS = 15 * 1000;
 
-const TIER1_TIMEOUT_MS = 4_000;
+/**
+ * How long the OS resolver answers alone before public DNS is asked in
+ * parallel. Not a timeout: the OS lookup keeps running and still wins if
+ * it answers first (see `resolveCascade`).
+ */
+const TIER1_HEAD_START_MS = 4_000;
 const TIER2_TIMEOUT_MS = 3_500;
 const TIER3_TIMEOUT_MS = 4_000;
 
@@ -89,6 +94,23 @@ const DOH_PROVIDERS: ReadonlyArray<{
 const DNS_FAILURE_PATTERNS =
   /EDESTRUCTION|EAI_AGAIN|ENODATA|ESERVFAIL|EREFUSED|ENOTIMP|ENONAME|ETIMEDOUT|ETIMEOUT|ECONNREFUSED|EAI_NODATA|ENOTFOUND/i;
 
+/**
+ * OS answers that mean "this name has no records": a working resolver
+ * saying no, not a broken one. They still escalate to public DNS (a
+ * sinkhole such as Pi-hole answers NXDOMAIN for names public DNS resolves),
+ * but they never count toward marking the OS resolver unhealthy. Counting
+ * them did: a crawl meeting three dead external domains within a minute
+ * switched every new host to public DNS for the next minute, skipping
+ * /etc/hosts and VPN split DNS and, on a network where public DNS is slow,
+ * timing out reachable sites.
+ */
+const NAME_ABSENT_PATTERN = /ENOTFOUND|ENODATA|ENONAME|EAI_NODATA|EAI_NONAME/i;
+
+function errorText(err: unknown): string {
+  const e = err as NodeJS.ErrnoException;
+  return `${e?.code ?? 'Error'} ${e?.message ?? ''}`.trim();
+}
+
 export type DnsTier = 'os' | 'public-udp' | 'doh';
 
 export interface DnsResolverEvent {
@@ -119,6 +141,27 @@ interface CacheEntry {
 
 const cache = new Map<string, CacheEntry>();
 
+/**
+ * Cascades in progress, by hostname. Every request to a host not yet in
+ * the cache used to start its own cascade — ten parallel requests to a new
+ * external domain meant ten `getaddrinfo` calls queueing on libuv's four
+ * threads. Callers for a host already being resolved share that answer.
+ */
+const inflight = new Map<string, Promise<ResolvedAddress[]>>();
+
+function resolveShared(
+  hostname: string,
+  hook: DnsResolverHook | undefined,
+): Promise<ResolvedAddress[]> {
+  const running = inflight.get(hostname);
+  if (running) return running;
+  const p = resolveCascade(hostname, hook).finally(() => {
+    inflight.delete(hostname);
+  });
+  inflight.set(hostname, p);
+  return p;
+}
+
 let osDnsUnhealthyUntil = 0;
 let osFailureBucket: number[] = []; // timestamps of recent OS lookup failures
 
@@ -145,6 +188,7 @@ function isOsHealthy(now: number): boolean {
  */
 export function _clearDnsCacheForTests(): void {
   cache.clear();
+  inflight.clear();
   osFailureBucket = [];
   osDnsUnhealthyUntil = 0;
 }
@@ -169,36 +213,27 @@ function isLiteralIp(host: string): { address: string; family: 4 | 6 } | null {
 // Tier 1 — OS resolver
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * The OS lookup, with no timeout of its own: `getaddrinfo` occupies a
+ * libuv thread until it returns whatever the caller does, so abandoning
+ * the promise early freed nothing — it only threw the answer away. The
+ * orchestrator decides how long to wait before asking public DNS too.
+ */
 function tier1OsLookup(hostname: string): Promise<ResolvedAddress[]> {
   return new Promise((resolve, reject) => {
-    let settled = false;
-    const to = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      const e: NodeJS.ErrnoException = new Error('OS DNS lookup timeout');
-      e.code = 'ETIMEDOUT';
-      reject(e);
-    }, TIER1_TIMEOUT_MS);
-    dns.lookup(
-      hostname,
-      { all: true, family: 0, verbatim: true },
-      (err, addresses) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(to);
-        if (err) {
-          reject(err);
-          return;
+    dns.lookup(hostname, { all: true, family: 0, verbatim: true }, (err, addresses) => {
+      if (err) {
+        reject(err);
+        return;
+      }
+      const out: ResolvedAddress[] = [];
+      for (const a of addresses) {
+        if (a.family === 4 || a.family === 6) {
+          out.push({ address: a.address, family: a.family });
         }
-        const out: ResolvedAddress[] = [];
-        for (const a of addresses) {
-          if (a.family === 4 || a.family === 6) {
-            out.push({ address: a.address, family: a.family });
-          }
-        }
-        resolve(out);
-      },
-    );
+      }
+      resolve(out);
+    });
   });
 }
 
@@ -364,90 +399,171 @@ async function tier3Doh(
 // Cascade orchestrator
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Tiers 2 then 3: public UDP, then DoH. Rejects with the DoH error. */
+async function resolvePublic(
+  hostname: string,
+  hook: DnsResolverHook | undefined,
+  t0: number,
+): Promise<ResolvedAddress[]> {
+  // ── Tier 2 ──
+  try {
+    const { addresses, via } = await tier2PublicUdp(hostname);
+    hook?.({ hostname, tier: 'public-udp', outcome: 'success', durationMs: Date.now() - t0, via });
+    return addresses;
+  } catch (err) {
+    hook?.({
+      hostname,
+      tier: 'public-udp',
+      outcome: 'failure',
+      durationMs: Date.now() - t0,
+      error: errorText(err),
+    });
+  }
+
+  // ── Tier 3 ──
+  try {
+    const { addresses, via } = await tier3Doh(hostname);
+    hook?.({ hostname, tier: 'doh', outcome: 'success', durationMs: Date.now() - t0, via });
+    return addresses;
+  } catch (err) {
+    hook?.({
+      hostname,
+      tier: 'doh',
+      outcome: 'failure',
+      durationMs: Date.now() - t0,
+      error: errorText(err),
+    });
+    throw err;
+  }
+}
+
+/**
+ * The error to report once every tier has failed. The OS resolver's "no
+ * such name" (`getaddrinfo ENOTFOUND host`) is the authoritative answer and
+ * names the host; public DNS / DoH failing on top of it only adds a
+ * transport error ("All DoH providers failed") that hides why. Otherwise
+ * the last tier's error, as before.
+ */
+function mostTelling(errors: readonly unknown[]): unknown {
+  return errors.find((e) => NAME_ABSENT_PATTERN.test(errorText(e))) ?? errors[errors.length - 1];
+}
+
+/** Resolves with the first leg that succeeds; once every leg has failed,
+ *  rejects with {@link mostTelling} of their errors, in leg order. */
+function firstSuccess<T>(legs: readonly Promise<T>[]): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let pending = legs.length;
+    const errors: unknown[] = [];
+    legs.forEach((leg, i) => {
+      leg.then(resolve, (err: unknown) => {
+        errors[i] = err;
+        pending -= 1;
+        if (pending === 0) reject(mostTelling(errors));
+      });
+    });
+  });
+}
+
+/** Record an OS failure only when it says the resolver is broken. */
+function noteOsError(err: unknown): void {
+  const msg = errorText(err);
+  if (DNS_FAILURE_PATTERNS.test(msg) && !NAME_ABSENT_PATTERN.test(msg)) {
+    recordOsFailure(Date.now());
+  }
+}
+
+/**
+ * Resolve one hostname.
+ *
+ * The OS resolver goes first and alone for {@link TIER1_HEAD_START_MS}.
+ * If it answers in that time, its answer (or, on a DNS error, the public
+ * chain) decides. If it is still busy, public DNS is asked as well and
+ * the first answer wins — the OS lookup is NOT dropped. A slow OS answer
+ * is usually a queue, not an outage: `getaddrinfo` runs on libuv's
+ * four-thread pool, shared with file and compression work, and a few
+ * names that take 5–8 s to fail (dead domains whose name servers never
+ * answer) can hold all four threads while lookups for healthy hosts wait
+ * behind them. Dropping those waiting lookups at the 4 s mark handed
+ * healthy hosts to public DNS, which some networks answer slowly or not
+ * at all, and their requests failed as "No response".
+ */
 async function resolveCascade(
   hostname: string,
   hook: DnsResolverHook | undefined,
 ): Promise<ResolvedAddress[]> {
   const t0 = Date.now();
 
-  // ── Tier 1 ────────────────────────────────────────────────────────────────
-  const skipTier1 = !isOsHealthy(t0);
-  if (!skipTier1) {
-    try {
-      const r = await tier1OsLookup(hostname);
-      if (r.length > 0) {
-        hook?.({
-          hostname,
-          tier: 'os',
-          outcome: 'success',
-          durationMs: Date.now() - t0,
-        });
-        return r;
-      }
-      // Empty result — escalate (rare; OS usually throws NOTFOUND here).
-    } catch (err) {
-      const e = err as NodeJS.ErrnoException;
-      const msg = `${e.code ?? 'Error'} ${e.message ?? ''}`.trim();
+  // A resolver marked unhealthy (it has been returning errors, not "no
+  // such name") is skipped for a minute, as before.
+  if (!isOsHealthy(t0)) return resolvePublic(hostname, hook, t0);
+
+  type OsOutcome = { ok: true; addresses: ResolvedAddress[] } | { ok: false; err: unknown };
+  const osLeg: Promise<OsOutcome> = tier1OsLookup(hostname).then(
+    (addresses) => ({ ok: true, addresses }),
+    (err: unknown) => ({ ok: false, err }),
+  );
+
+  let headStartTimer: ReturnType<typeof setTimeout> | undefined;
+  const headStart = new Promise<'slow'>((resolve) => {
+    headStartTimer = setTimeout(() => resolve('slow'), TIER1_HEAD_START_MS);
+  });
+  const first = await Promise.race([osLeg, headStart]);
+  clearTimeout(headStartTimer);
+
+  if (first !== 'slow') {
+    if (first.ok && first.addresses.length > 0) {
+      hook?.({ hostname, tier: 'os', outcome: 'success', durationMs: Date.now() - t0 });
+      return first.addresses;
+    }
+    if (!first.ok) {
       hook?.({
         hostname,
         tier: 'os',
         outcome: 'failure',
         durationMs: Date.now() - t0,
-        error: msg,
+        error: errorText(first.err),
       });
       // Only escalate on classic DNS failure modes. A syntactically
       // invalid hostname produces a different error which we should
       // not paper over with DoH.
-      if (!DNS_FAILURE_PATTERNS.test(msg)) {
-        throw err;
-      }
-      recordOsFailure(Date.now());
+      if (!DNS_FAILURE_PATTERNS.test(errorText(first.err))) throw first.err;
+      noteOsError(first.err);
+    }
+    // Empty result or a DNS failure — public DNS decides.
+    try {
+      return await resolvePublic(hostname, hook, t0);
+    } catch (err) {
+      throw first.ok ? err : mostTelling([first.err, err]);
     }
   }
 
-  // ── Tier 2 ────────────────────────────────────────────────────────────────
+  hook?.({
+    hostname,
+    tier: 'os',
+    outcome: 'failure',
+    durationMs: Date.now() - t0,
+    error: `ETIMEDOUT OS DNS lookup still running after ${TIER1_HEAD_START_MS} ms — asking public DNS in parallel`,
+  });
+  let settled = false;
+  const osWins = osLeg.then((o) => {
+    if (o.ok && o.addresses.length > 0) {
+      if (!settled) {
+        hook?.({ hostname, tier: 'os', outcome: 'success', durationMs: Date.now() - t0 });
+      }
+      return o.addresses;
+    }
+    if (!o.ok) {
+      noteOsError(o.err);
+      throw o.err;
+    }
+    const e: NodeJS.ErrnoException = new Error(`getaddrinfo ENOTFOUND ${hostname}`);
+    e.code = 'ENOTFOUND';
+    throw e;
+  });
   try {
-    const { addresses, via } = await tier2PublicUdp(hostname);
-    hook?.({
-      hostname,
-      tier: 'public-udp',
-      outcome: 'success',
-      durationMs: Date.now() - t0,
-      via,
-    });
-    return addresses;
-  } catch (err) {
-    const e = err as NodeJS.ErrnoException;
-    hook?.({
-      hostname,
-      tier: 'public-udp',
-      outcome: 'failure',
-      durationMs: Date.now() - t0,
-      error: `${e.code ?? 'Error'} ${e.message ?? ''}`.trim(),
-    });
-  }
-
-  // ── Tier 3 ────────────────────────────────────────────────────────────────
-  try {
-    const { addresses, via } = await tier3Doh(hostname);
-    hook?.({
-      hostname,
-      tier: 'doh',
-      outcome: 'success',
-      durationMs: Date.now() - t0,
-      via,
-    });
-    return addresses;
-  } catch (err) {
-    const e = err as NodeJS.ErrnoException;
-    hook?.({
-      hostname,
-      tier: 'doh',
-      outcome: 'failure',
-      durationMs: Date.now() - t0,
-      error: `${e.code ?? 'Error'} ${e.message ?? ''}`.trim(),
-    });
-    throw err;
+    return await firstSuccess([osWins, resolvePublic(hostname, hook, t0)]);
+  } finally {
+    settled = true;
   }
 }
 
@@ -534,7 +650,7 @@ export function createResilientLookup(opts: ResilientLookupOptions = {}): NodeLo
       return;
     }
 
-    resolveCascade(hostname, hook)
+    resolveShared(hostname, hook)
       .then((addresses) => {
         cache.set(hostname, {
           addresses,

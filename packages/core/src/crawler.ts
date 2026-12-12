@@ -58,6 +58,7 @@ import {
   type DigestChallenge,
   formatFetchError,
   initHttpClient,
+  isServerAnswerError,
   configuredProxyUrl,
   effectiveProxyUrl,
   directModeLookup,
@@ -4413,6 +4414,9 @@ export class Crawler extends EventEmitter {
       },
     };
 
+    // Set once the response's status line and headers are in: a failure
+    // after that (a body cut short, a decode error) still had an answer.
+    let gotResponse = false;
     try {
       // Manual redirect handling — each hop becomes its own row so the
       // Response Codes > 3xx view and `redirect_target` column are
@@ -4423,6 +4427,7 @@ export class Crawler extends EventEmitter {
       // only at write time, after the body is read.
       const alpnProbe = item.url.startsWith('https:') ? this.negotiatedProtocol(item.url) : null;
       const res = await this.fetchWithRetry(item.url, controller.signal, deadline);
+      gotResponse = true;
       this.noteHostAnswered(item.url);
 
       const responseTimeMs = Date.now() - attemptStart;
@@ -5648,7 +5653,12 @@ export class Crawler extends EventEmitter {
       // fetches it again; tracked so a recovery takes it off the count.
       this.failed++;
       this.pendingFailedUrls.add(item.url);
-      this.noteHostNoResponse(item.url);
+      // A server that answered with something unusable (a 1xx / 101 as
+      // the final response, a 407, plain HTTP on the TLS port, malformed
+      // HTTP, a body cut short) is still answering: that resets the
+      // "stopped responding" streak instead of feeding it.
+      if (gotResponse || isServerAnswerError(err)) this.noteHostAnswered(item.url);
+      else this.noteHostNoResponse(item.url);
       const detail = formatFetchError(err);
       const elapsed = Date.now() - attemptStart;
       // Distinguish the seed URL (depth 0 means the user's start URL or a

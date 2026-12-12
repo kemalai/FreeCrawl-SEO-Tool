@@ -8,6 +8,14 @@ function send(event: MenuEvent): void {
   win?.webContents.send(IPC.menuEvent, event);
 }
 
+/**
+ * The product's name as users see it (the bundle name on macOS, the window
+ * title). `index.ts` sets it as `app.name` at startup — package.json's
+ * `name` is the workspace id `@freecrawl/desktop`, which Electron otherwise
+ * shows in "About / Hide / Quit …" and as the default dialog title.
+ */
+export const PRODUCT_NAME = 'FreeCrawl SEO Tool';
+
 export interface AppMenuHandlers {
   onOpenLogs: () => void;
   /** Open a second top-level window driving its own independent project. */
@@ -72,15 +80,15 @@ export function buildAppMenu(handlers: AppMenuHandlers): Menu {
           {
             label: app.name,
             submenu: [
-              { role: 'about' as const },
+              { role: 'about' as const, label: L.appMenuAbout.replace('{name}', app.name) },
               { type: 'separator' as const },
-              { role: 'services' as const },
+              { role: 'services' as const, label: L.appMenuServices },
               { type: 'separator' as const },
-              { role: 'hide' as const },
-              { role: 'hideOthers' as const },
-              { role: 'unhide' as const },
+              { role: 'hide' as const, label: L.appMenuHide.replace('{name}', app.name) },
+              { role: 'hideOthers' as const, label: L.appMenuHideOthers },
+              { role: 'unhide' as const, label: L.appMenuShowAll },
               { type: 'separator' as const },
-              { role: 'quit' as const },
+              { role: 'quit' as const, label: L.appMenuQuit.replace('{name}', app.name) },
             ],
           },
         ] as MenuItemConstructorOptions[])
@@ -191,7 +199,9 @@ export function buildAppMenu(handlers: AppMenuHandlers): Menu {
           click: () => send('open-settings'),
         },
         { type: 'separator' },
-        isMac ? { role: 'close' } : { role: 'quit' },
+        isMac
+          ? { role: 'close', label: L.windowClose }
+          : { role: 'quit', label: process.platform === 'win32' ? L.fileExit : L.fileQuit },
       ],
     },
     // Windows/Linux keep the stock role — there the renderer receives
@@ -205,22 +215,37 @@ export function buildAppMenu(handlers: AppMenuHandlers): Menu {
       ? {
           label: L.edit,
           submenu: [
-            { role: 'undo' as const },
-            { role: 'redo' as const },
+            { role: 'undo' as const, label: L.editUndo },
+            { role: 'redo' as const, label: L.editRedo },
             { type: 'separator' as const },
-            { role: 'cut' as const },
+            { role: 'cut' as const, label: L.editCut },
             {
               label: L.copy,
               accelerator: 'CmdOrCtrl+C',
               click: () => handlers.onEditCopy(),
             },
-            { role: 'paste' as const },
-            { role: 'pasteAndMatchStyle' as const },
-            { role: 'delete' as const },
-            { role: 'selectAll' as const },
+            { role: 'paste' as const, label: L.editPaste },
+            { role: 'pasteAndMatchStyle' as const, label: L.editPasteAndMatchStyle },
+            { role: 'delete' as const, label: L.editDelete },
+            { role: 'selectAll' as const, label: L.editSelectAll },
           ],
         }
-      : { role: 'editMenu' as const },
+      : {
+          // The stock `editMenu` role's items, spelled out so they can
+          // carry translated labels (the role would render them English).
+          label: L.edit,
+          submenu: [
+            { role: 'undo' as const, label: L.editUndo },
+            { role: 'redo' as const, label: L.editRedo },
+            { type: 'separator' as const },
+            { role: 'cut' as const, label: L.editCut },
+            { role: 'copy' as const, label: L.copy },
+            { role: 'paste' as const, label: L.editPaste },
+            { role: 'delete' as const, label: L.editDelete },
+            { type: 'separator' as const },
+            { role: 'selectAll' as const, label: L.editSelectAll },
+          ],
+        },
     {
       label: L.view,
       submenu: [
@@ -253,11 +278,11 @@ export function buildAppMenu(handlers: AppMenuHandlers): Menu {
           ],
         },
         { type: 'separator' },
-        { role: 'reload', accelerator: 'CmdOrCtrl+Shift+R' },
+        { role: 'reload', label: L.viewReload, accelerator: 'CmdOrCtrl+Shift+R' },
         { type: 'separator' },
-        { role: 'resetZoom' },
-        { role: 'zoomIn' },
-        { role: 'zoomOut' },
+        { role: 'resetZoom', label: L.viewActualSize },
+        { role: 'zoomIn', label: L.viewZoomIn },
+        { role: 'zoomOut', label: L.viewZoomOut },
         { type: 'separator' },
         { role: 'togglefullscreen', label: L.fullscreen },
       ],
@@ -292,7 +317,27 @@ export function buildAppMenu(handlers: AppMenuHandlers): Menu {
         },
       ],
     },
-    { role: 'windowMenu' as const },
+    // The stock `windowMenu` role's items with translated labels. On macOS
+    // the `window` role still makes this the app's Windows menu, so the
+    // system appends the open-window list and its own items to it.
+    isMac
+      ? {
+          label: L.window,
+          role: 'window' as const,
+          submenu: [
+            { role: 'minimize' as const, label: L.windowMinimize },
+            { role: 'zoom' as const, label: L.windowZoom },
+            { type: 'separator' as const },
+            { role: 'front' as const, label: L.windowBringAllToFront },
+          ],
+        }
+      : {
+          label: L.window,
+          submenu: [
+            { role: 'minimize' as const, label: L.windowMinimize },
+            { role: 'close' as const, label: L.windowClose },
+          ],
+        },
     {
       label: L.help,
       submenu: [

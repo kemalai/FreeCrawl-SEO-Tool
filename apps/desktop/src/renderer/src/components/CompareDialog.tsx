@@ -10,6 +10,13 @@ import type {
 } from '@freecrawl/shared-types';
 import { translateLabel } from '../i18n/labels.js';
 
+/** The main process's message, without Electron's IPC wrapper
+ *  ("Error invoking remote method 'compare:load': Error: …"). */
+function ipcErrorText(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  return raw.replace(/^Error invoking remote method '[^']+': /, '').replace(/^Error: /, '');
+}
+
 interface Props {
   open: boolean;
   /** `file`: diff against a `.seoproject` the user picks. `previous`: the
@@ -90,7 +97,7 @@ export function CompareDialog({ open, mode = 'file', onClose }: Props) {
       });
       setActive(r.issues.length > 0 ? 'issues' : 'added');
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(ipcErrorText(err));
     } finally {
       setLoading(false);
     }
@@ -108,7 +115,7 @@ export function CompareDialog({ open, mode = 'file', onClose }: Props) {
       }
       setResult(r);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(ipcErrorText(err));
     } finally {
       setLoading(false);
     }
