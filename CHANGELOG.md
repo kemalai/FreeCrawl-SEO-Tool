@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.1.9] — 2026-12-18
+
+### Changed
+- Installs older than 1.1.8 use their original data folder again, so settings changed only in 1.1.8 need to be set once more.
+
+### Fixed
+- Settings, saved credentials and the Google connection from before 1.1.8 are back after updating.
+- The MCP server now finds the installed app and reads the project open in its window (#41).
+- AI agents can no longer delete from or overwrite the desktop project by accident once their own session has ended.
+- AI agents can open projects saved by the app, and a mistyped filter is an error instead of selecting everything.
+- Agents can start crawls with very long URL lists, and a wrong setting is refused instead of breaking later crawls.
+- Agents now see at once that a new crawl is running, and why a crawl failed.
+- List crawls no longer skip addresses whose number looks like a year.
+- On macOS and Linux, the AI Assistant now finds MCP servers started with npx, node or uvx.
+- The temporary project file gives its disk space back at launch instead of growing with every large crawl.
+- Various smaller MCP fixes and clearer error messages.
+
 ## [1.1.8] — 2026-12-12
 
 ### Added
