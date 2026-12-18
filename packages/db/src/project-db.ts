@@ -1564,10 +1564,15 @@ export class ProjectDb {
     } finally {
       this.db.exec('PRAGMA foreign_keys = ON');
     }
-    // Reclaim freed pages back to the OS so the project file size
-    // doesn't keep ballooning across crawl + clear cycles. Cheap
-    // (single passive checkpoint) compared to a full VACUUM, but
-    // still meaningfully shrinks the WAL after a 100K-URL crawl.
+    // Shrinks the WAL, which the wipe above has just filled. The database
+    // file keeps its size: SQLite holds the freed pages for reuse, so this
+    // file stays as large as the largest crawl it held. No VACUUM here,
+    // because the crawler calls reset() on the main thread at the start of
+    // a crawl, and a VACUUM there would copy whatever survives the wipe
+    // (the Auto Compare snapshot can be large). Files are made compact
+    // elsewhere: the scratch project at launch, on a worker (see
+    // `upgradeProjectFile`'s `compact`), and a saved project by
+    // `VACUUM INTO` when it is saved.
     try {
       this.db.exec(`PRAGMA wal_checkpoint(TRUNCATE);`);
     } catch {
@@ -8023,6 +8028,24 @@ export class ProjectDb {
   getUrlIdByUrl(url: string): number | null {
     const row = this.stmtGetUrlId.get(url) as { id: number } | undefined;
     return row ? row.id : null;
+  }
+
+  /**
+   * {@link getUrlIdByUrl} for an address someone typed. Rows hold the
+   * normalised form, so `https://x.com`, `https://x.com/ürün` and
+   * `https://x.com/a#top` are looked up as `https://x.com/`,
+   * `https://x.com/%C3%BCr%C3%BCn` and `https://x.com/a`.
+   */
+  findUrlId(url: string): number | null {
+    const exact = this.getUrlIdByUrl(url);
+    if (exact !== null) return exact;
+    try {
+      const parsed = new URL(url.trim());
+      parsed.hash = '';
+      return this.getUrlIdByUrl(parsed.href);
+    } catch {
+      return null;
+    }
   }
 
   getInlinks(url: string, limit: number): { rows: InlinkRow[]; total: number } {

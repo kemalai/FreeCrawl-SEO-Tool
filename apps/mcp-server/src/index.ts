@@ -19,8 +19,7 @@
  * SQLite WAL allows arbitrary concurrent readers.
  */
 
-import fs from 'node:fs';
-import { ProjectDb } from '@freecrawl/db';
+import type { ProjectDb } from '@freecrawl/db';
 import { SESSIONS_MIN_APP_VERSION } from '@freecrawl/shared-types';
 import type {
   BridgeSessionCreateResult,
@@ -30,74 +29,87 @@ import type {
 } from '@freecrawl/shared-types';
 import { JsonRpcServer } from './rpc.js';
 import { buildTools, type Tool } from './tools.js';
-import { defaultProjectPath, listProjectFiles } from './project-resolver.js';
+import { checkToolArgs } from './tool-args.js';
+import { ProjectReader } from './project-reader.js';
 import {
+  defaultProjectPath,
+  isDefaultProjectInMemory,
+  listProjectFiles,
+  openDatabases,
+} from './project-resolver.js';
+import {
+  BridgeUnavailableError,
   bridgeRequest,
   hasFeature,
+  isSessionGone,
   setActiveSessionId,
   getActiveSessionId,
 } from './desktop-bridge.js';
 
 const SERVER_NAME = 'freecrawl-seo';
 const SERVER_VERSION = '0.8.0';
-const PROTOCOL_VERSION = '2024-11-05';
+/** Protocol revisions this server speaks, newest first. */
+const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
-interface Session {
-  projectPath: string;
-  db: ProjectDb;
-}
+const reader = new ProjectReader();
+/** The file picked with `set_project`; null = follow the session or the app. */
+let pinnedProject: string | null = null;
+/** Database of the active headless session, as of `session_create`. */
+let sessionDbPath: string | null = null;
 
-let session: Session | null = null;
+const SESSION_GONE_HINT =
+  'Call session_close to go back to the desktop window\'s project, or session_create for a new session.';
 
-function openProject(projectPath: string): Session {
-  if (!fs.existsSync(projectPath)) {
+/**
+ * The file the query and report tools read. Resolved on every call: the
+ * desktop window may have opened another project, and a headless session may
+ * have been closed by another client, expired, or died with the app. Its file
+ * can outlive it, so a dead session has to be an error here as well.
+ */
+function readTarget(): string {
+  if (pinnedProject !== null) return pinnedProject;
+  const id = getActiveSessionId();
+  if (id === null) {
+    if (isDefaultProjectInMemory()) {
+      throw new Error(
+        'The desktop app is in RAM-only storage mode: the project is kept in memory, where this ' +
+          'server cannot read it. Switch to Disk mode in Settings → Storage, use Save As and open ' +
+          'the saved file with set_project, or work in a session of your own (session_create).',
+      );
+    }
+    return defaultProjectPath();
+  }
+  const open = openDatabases();
+  // v1.1.8 and older do not publish their sessions.
+  const path = open?.sessions ? open.sessions[id] : open ? sessionDbPath : undefined;
+  if (!path) {
     throw new Error(
-      `Project file does not exist: ${projectPath}\n` +
-        'If the desktop app is open, it may be running in RAM-only storage ' +
-        'mode, which keeps the project in memory and never writes this file. ' +
-        'Switch to Disk mode in Settings → Storage, use Save As and point at ' +
-        'the saved file with set_project, or create an isolated headless ' +
-        'session with session_create.',
+      `Your session '${id}' no longer exists: it was closed or expired, or the desktop app ` +
+        `was restarted. ${SESSION_GONE_HINT}`,
     );
   }
-  const db = new ProjectDb(projectPath, { readOnly: true });
-  return { projectPath, db };
+  return path;
 }
 
-function getSession(): Session {
-  if (session) return session;
-  const initialPath = defaultProjectPath();
-  session = openProject(initialPath);
-  return session;
+/** Forget the active headless session and read the desktop project again. */
+function leaveSession(): void {
+  setActiveSessionId(null);
+  sessionDbPath = null;
+  pinnedProject = null;
+  reader.close();
 }
 
-function setProject(projectPath: string): Session {
-  if (session) {
-    try {
-      session.db.close();
-    } catch {
-      // best-effort close
-    }
-    // Null it first so that if openProject throws (missing / corrupt file)
-    // we don't leave the session pointing at a now-closed DB handle, which
-    // would make every later DB tool fail with "database is not open".
-    session = null;
-  }
-  session = openProject(projectPath);
-  return session;
-}
-
-/** Drop the read-only DB handle (e.g. after a headless session's working DB
- *  is torn down). The next DB tool reopens the default project lazily. */
-function closeReadSession(): void {
-  if (session) {
-    try {
-      session.db.close();
-    } catch {
-      // best-effort
-    }
-    session = null;
-  }
+/**
+ * Reads never reach the app, which closes a session after 30 minutes without
+ * a call and drops its unsaved data. Tell it now and then that the session is
+ * in use.
+ */
+const KEEP_ALIVE_MS = 60_000;
+let lastKeepAlive = 0;
+function keepSessionAlive(): void {
+  if (getActiveSessionId() === null || Date.now() - lastKeepAlive < KEEP_ALIVE_MS) return;
+  lastKeepAlive = Date.now();
+  void bridgeRequest('GET', '/v1/crawl/progress').catch(() => undefined);
 }
 
 /**
@@ -119,7 +131,7 @@ const tools: Tool[] = [
   {
     name: 'list_projects',
     description:
-      'List `.seoproject` files in the desktop app\'s default projects folder. Returns absolute paths the user can pass to `set_project`.',
+      'List `.seoproject` files in the desktop app\'s own projects folder. Returns absolute paths you can pass to `set_project`. Projects the user saved elsewhere are not listed. `defaultPath` is what the read tools use when no project was set: the project open in the desktop window.',
     inputSchema: { type: 'object', properties: {} },
     // Must NOT force-open the default project — on a fresh install (or when
     // only non-default projects exist) that file doesn't exist yet, and
@@ -134,7 +146,7 @@ const tools: Tool[] = [
   {
     name: 'set_project',
     description:
-      'Switch the active project for this MCP session. Subsequent tool calls hit the new file. Closes the previous DB handle.',
+      'Make the query and report tools read this `.seoproject` instead of the project open in the desktop window. Works on any project saved by the app (read from a private copy, refreshed when the file is saved again); the file is never changed. If it cannot be opened, the current project stays active. Crawl and export tools are not affected: they act on the desktop window or your session.',
     inputSchema: {
       type: 'object',
       required: ['path'],
@@ -147,13 +159,16 @@ const tools: Tool[] = [
     },
     // Opens the *target* file itself; must not first open the default.
     requiresDb: false,
-    handler: (args) => {
-      const target = args.path;
-      if (typeof target !== 'string' || target.trim() === '') {
+    handler: async (args) => {
+      const target = typeof args.path === 'string' ? args.path.trim() : '';
+      if (target === '') {
         throw new Error('set_project requires `path` to be a non-empty string.');
       }
-      const next = setProject(target);
-      return { ok: true, projectPath: next.projectPath };
+      // Opened before anything changes hands, so a bad path leaves the
+      // current project in place.
+      (await reader.acquire(target)).release();
+      pinnedProject = target;
+      return { ok: true, projectPath: target };
     },
   },
   {
@@ -164,11 +179,21 @@ const tools: Tool[] = [
     requiresDb: false,
     // Report the open project without forcing one open — fall back to the
     // default path (which may not exist yet) purely as a hint.
-    handler: () => ({
-      projectPath: session ? session.projectPath : defaultProjectPath(),
-      mcpReadPath: session ? session.projectPath : null,
-      activeSessionId: getActiveSessionId(),
-    }),
+    handler: () => {
+      let projectPath: string | null = null;
+      let problem: string | undefined;
+      try {
+        projectPath = readTarget();
+      } catch (err) {
+        problem = (err as Error).message;
+      }
+      return {
+        projectPath,
+        mcpReadPath: reader.openPath,
+        activeSessionId: getActiveSessionId(),
+        ...(problem ? { problem } : {}),
+      };
+    },
   },
 
   // ── Headless agent sessions (Issue #12) ────────────────────────────
@@ -212,15 +237,10 @@ const tools: Tool[] = [
         },
         { sessionId: null },
       );
+      // From here the query/report tools read what this session crawls.
       setActiveSessionId(res.sessionId);
-      // Repoint the read-only view at this session's live working DB so the
-      // query/report tools read what this session crawls.
-      try {
-        setProject(res.dbPath);
-      } catch {
-        // The DB may not be flushed yet on a brand-new scratch session; the
-        // first read tool will retry openProject.
-      }
+      sessionDbPath = res.dbPath;
+      pinnedProject = null;
       return res;
     },
   },
@@ -228,7 +248,7 @@ const tools: Tool[] = [
     name: 'session_close',
     requiresDb: false,
     description:
-      'Close your active agent session and free its resources. Set `save:true` (optionally with `savePath`) to persist it to a `.seoproject` first so you can reopen it later with session_create mode:"open". After closing, your tools target the desktop window again until you create another session.',
+      'Close your active agent session and free its resources. Set `save:true` (optionally with `savePath`) to persist it to a `.seoproject` first so you can reopen it later with session_create mode:"open". After closing, your tools target the desktop window again until you create another session. Also works when the session is already gone.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -241,16 +261,29 @@ const tools: Tool[] = [
       if (!id) {
         throw new Error('No active agent session to close — call session_create first.');
       }
-      const res = await bridgeRequest<BridgeSessionCloseResult>(
-        'POST',
-        '/v1/session/close',
-        { save: args.save === true, savePath: typeof args.savePath === 'string' ? args.savePath : undefined },
-        { sessionId: id },
-      );
-      setActiveSessionId(null);
-      // The session's working DB is gone now — drop the read handle so the
-      // next DB tool reopens the default project instead of a dead file.
-      closeReadSession();
+      // Windows cannot delete the session's database while it is open here.
+      reader.close();
+      let res: BridgeSessionCloseResult;
+      try {
+        res = await bridgeRequest<BridgeSessionCloseResult>(
+          'POST',
+          '/v1/session/close',
+          { save: args.save === true, savePath: typeof args.savePath === 'string' ? args.savePath : undefined },
+          { sessionId: id },
+        );
+      } catch (err) {
+        // Already gone, possibly with the app itself. Staying attached would
+        // leave every later call failing with no way out.
+        if (!isSessionGone(err) && !(err instanceof BridgeUnavailableError)) throw err;
+        leaveSession();
+        if (args.save === true) {
+          throw new Error(
+            `Session '${id}' no longer existed, so nothing was saved. Your tools target the desktop window again.`,
+          );
+        }
+        return { ok: true, alreadyClosed: true };
+      }
+      leaveSession();
       return res;
     },
   },
@@ -266,11 +299,11 @@ const tools: Tool[] = [
       },
     },
     handler: async (args) => {
-      await ensureSessionsSupported();
       const id = getActiveSessionId();
       if (!id) {
         throw new Error('No active agent session to save — call session_create first.');
       }
+      await ensureSessionsSupported();
       return bridgeRequest<BridgeSessionSaveResult>(
         'POST',
         '/v1/session/save',
@@ -304,7 +337,7 @@ const tools: Tool[] = [
     handler: async () => {
       const id = getActiveSessionId();
       if (!id) {
-        return { activeSessionId: null, mcpReadPath: session ? session.projectPath : null, session: null };
+        return { activeSessionId: null, mcpReadPath: reader.openPath, session: null };
       }
       const res = await bridgeRequest<{ sessions: BridgeSessionInfo[] }>(
         'GET',
@@ -315,9 +348,10 @@ const tools: Tool[] = [
       const active = res.sessions.find((s) => s.sessionId === id) ?? null;
       return {
         activeSessionId: id,
-        mcpReadPath: session ? session.projectPath : null,
+        mcpReadPath: reader.openPath,
         idleForMs: active ? Math.max(0, Date.now() - active.lastUsedAt) : null,
         session: active,
+        ...(active ? {} : { problem: `This session no longer exists. ${SESSION_GONE_HINT}` }),
       };
     },
   },
@@ -328,12 +362,11 @@ const server = new JsonRpcServer();
 // ── Required MCP lifecycle methods ───────────────────────────────────
 
 server.on('initialize', (params) => {
-  const requestedVersion =
-    typeof (params as Record<string, unknown> | undefined)?.protocolVersion === 'string'
-      ? ((params as Record<string, string>).protocolVersion)
-      : PROTOCOL_VERSION;
+  const requested = (params as { protocolVersion?: unknown } | undefined)?.protocolVersion;
   return {
-    protocolVersion: requestedVersion,
+    // The client's revision when we speak it, else our newest; the client
+    // decides whether it can live with that.
+    protocolVersion: PROTOCOL_VERSIONS.find((v) => v === requested) ?? PROTOCOL_VERSIONS[0],
     capabilities: {
       tools: { listChanged: false },
     },
@@ -343,6 +376,9 @@ server.on('initialize', (params) => {
     },
   };
 });
+
+// Clients use it as a health check and may drop a server that fails it.
+server.on('ping', () => ({}));
 
 // MCP clients send `notifications/initialized` after `initialize`. It
 // has no `id`, so the JSON-RPC layer won't write a response.
@@ -359,9 +395,8 @@ server.on('tools/list', () => ({
 }));
 
 server.on('tools/call', async (raw) => {
-  const params = (raw ?? {}) as { name?: string; arguments?: Record<string, unknown> };
+  const params = (raw ?? {}) as { name?: string; arguments?: unknown };
   const name = params.name;
-  const args = params.arguments ?? {};
   if (typeof name !== 'string') {
     throw new Error('tools/call requires `name` to be a string.');
   }
@@ -376,23 +411,25 @@ server.on('tools/call', async (raw) => {
   const needsDb = tool.requiresDb !== false;
   let result: unknown;
   try {
-    // `db` is unused when `needsDb` is false; we pass the session's DB
-    // when available, else a never-used null cast — the handler ignores it
-    // for those tools. Resolving the session INSIDE the try means a failed
-    // project open (e.g. a missing/corrupt file) surfaces as a proper tool
-    // error (`isError`) instead of a raw JSON-RPC -32000 protocol error.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let db: any = null;
+    const args = checkToolArgs(tool.inputSchema, params.arguments);
     if (needsDb) {
-      db = getSession().db;
-    } else if (session) {
-      // Re-use an already-open session if there is one (saves opening
-      // the DB just to satisfy the param), but don't force-open.
-      db = session.db;
+      // Opening the project INSIDE the try means a missing or corrupt file
+      // surfaces as a proper tool error (`isError`) instead of a raw
+      // JSON-RPC -32000 protocol error.
+      const lease = await reader.acquire(readTarget());
+      try {
+        result = await tool.handler(args, lease.db);
+      } finally {
+        lease.release();
+      }
+      keepSessionAlive();
+    } else {
+      // These handlers never touch `db`.
+      result = await tool.handler(args, null as unknown as ProjectDb);
     }
-    result = await tool.handler(args, db);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const text = err instanceof Error ? err.message : String(err);
+    const msg = isSessionGone(err) ? `${text} ${SESSION_GONE_HINT}` : text;
     return {
       isError: true,
       content: [{ type: 'text', text: msg }],
@@ -411,16 +448,10 @@ server.on('tools/call', async (raw) => {
 
 // ── Bootstrap ────────────────────────────────────────────────────────
 
-process.on('SIGINT', () => {
-  if (session) {
-    try {
-      session.db.close();
-    } catch {
-      // best-effort close
-    }
-  }
-  process.exit(0);
-});
+// `ProjectReader` closes its database on exit.
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => process.exit(0));
+}
 
 server.log(`starting ${SERVER_NAME} v${SERVER_VERSION}`);
 server.log(`default project: ${defaultProjectPath()}`);

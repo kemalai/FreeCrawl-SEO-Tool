@@ -47,9 +47,12 @@ import {
   resolveExecutable,
   slugify,
   truncateToolResult,
+  type RpcEnvelope,
 } from './mcp-protocol.js';
 import { apiFetch } from './api-fetch.js';
 import * as logger from './logger.js';
+import { L } from './menu-i18n.js';
+import { forgetUserPath, userPath } from './shell-path.js';
 
 /** MCP protocol revision we implement. Servers may answer with their own. */
 const PROTOCOL_VERSION = '2024-11-05';
@@ -288,6 +291,10 @@ class McpConnection {
   private pending = new Map<number, Pending>();
   private httpSessionId: string | null = null;
   private closed = false;
+  /** End of the server's stderr: where a server says why it would not start. */
+  private stderrTail = '';
+  /** Settles with the reason once the server process has ended. */
+  private exited: Promise<Error> | null = null;
 
   tools: McpToolInfo[] = [];
   serverName: string | null = null;
@@ -410,7 +417,13 @@ class McpConnection {
     const command = this.cfg.command.trim();
     if (!command) throw new Error('No command configured for this stdio server.');
     const resolved = resolveExecutable(command);
-    const env = { ...process.env, ...revealValues(this.cfg.env) };
+    const env = {
+      ...process.env,
+      // The user's own PATH, not the short one a desktop launcher gives us.
+      // `npx` also needs it to find `node`.
+      ...(process.platform === 'win32' ? {} : { PATH: await userPath() }),
+      ...revealValues(this.cfg.env),
+    };
     let child: ChildProcess;
     try {
       child = spawn(resolved, this.cfg.args, {
@@ -431,18 +444,35 @@ class McpConnection {
     child.stderr?.on('data', (chunk: string) => {
       const line = String(chunk).trim();
       if (line) logger.log('debug', 'mcp', `[${this.cfg.id}] ${line.slice(0, 500)}`);
+      this.stderrTail = (this.stderrTail + chunk).slice(-600);
     });
+    // Writing to a server that just died fails here, not at the write.
+    child.stdin?.on('error', () => undefined);
     child.on('error', (err) => {
       this.failAll(new Error(`${command}: ${err.message}`));
     });
-    child.on('exit', (code, signal) => {
-      if (this.closed) return;
-      this.failAll(
-        new Error(
-          `Server process exited (${signal ? `signal ${signal}` : `code ${code}`}).`,
-        ),
-      );
-      connections.delete(this.cfg.id);
+    this.exited = new Promise((resolve) => {
+      child.once('exit', (code, signal) => {
+        let reported = false;
+        const report = (): void => {
+          if (reported) return;
+          reported = true;
+          const said = this.stderrTail.trim();
+          const error = new Error(
+            `Server process exited (${signal ? `signal ${signal}` : `code ${code}`}).` +
+              (said ? ` ${said}` : ''),
+          );
+          resolve(error);
+          if (this.closed) return;
+          this.failAll(error);
+          // Not a newer connection to the same server.
+          if (connections.get(this.cfg.id) === this) connections.delete(this.cfg.id);
+        };
+        // The last of its stderr arrives after `exit`, with `close`, which a
+        // grandchild holding the pipe can delay for good.
+        child.once('close', report);
+        setTimeout(report, 250);
+      });
     });
 
     // A command that does not exist fails asynchronously via 'error' on
@@ -451,6 +481,11 @@ class McpConnection {
       const t = setTimeout(resolve, 60);
       child.once('error', (err) => {
         clearTimeout(t);
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+          forgetUserPath();
+          reject(new Error(L().errMcpCommandNotFound.replace('{command}', command)));
+          return;
+        }
         reject(new Error(`Could not start "${command}": ${err.message}`));
       });
     });
@@ -470,17 +505,23 @@ class McpConnection {
   }
 
   private handleFrame(line: string): void {
-    let msg: {
-      id?: number | string | null;
-      result?: unknown;
-      error?: { message?: string; code?: number };
-    };
+    let msg: RpcEnvelope;
     try {
-      msg = JSON.parse(line) as typeof msg;
+      msg = JSON.parse(line) as RpcEnvelope;
     } catch {
       return; // Non-JSON chatter on stdout — ignore, stderr is the log.
     }
     if (msg.id === undefined || msg.id === null) return; // notification
+    if (msg.method) {
+      // The server asks us something. `ping` is the one request a client has
+      // to answer; we announce no other capability.
+      const reply =
+        msg.method === 'ping'
+          ? { result: {} }
+          : { error: { code: -32601, message: `Method not found: ${msg.method}` } };
+      this.child?.stdin?.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, ...reply }) + '\n');
+      return;
+    }
     const id = typeof msg.id === 'string' ? Number(msg.id) : msg.id;
     const waiting = this.pending.get(id);
     if (!waiting) return;
@@ -517,8 +558,9 @@ class McpConnection {
     if (this.cfg.transport === 'http') return this.httpRequest(id, frame, timeoutMs);
     return new Promise((resolve, reject) => {
       const child = this.child;
-      if (!child?.stdin?.writable) {
-        reject(new Error('Server process is not running.'));
+      if (!child?.stdin?.writable || child.exitCode !== null || child.signalCode !== null) {
+        if (this.exited) void this.exited.then(reject);
+        else reject(new Error('Server process is not running.'));
         return;
       }
       const timer = setTimeout(() => {

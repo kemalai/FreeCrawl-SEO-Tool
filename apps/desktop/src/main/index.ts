@@ -35,7 +35,10 @@ import {
   readdirSync,
   writeFileSync,
   existsSync,
+  realpathSync,
+  renameSync,
   rmSync,
+  statSync,
 } from 'node:fs';
 import { copyFile, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
@@ -263,6 +266,7 @@ import {
   type BridgeErrorCode,
   type BridgeProgressResult,
   type BridgeCapabilities,
+  type BridgeDatabases,
   type BridgeSessionInfo,
   type BridgeSessionCreateInput,
   type BridgeSessionCreateResult,
@@ -289,6 +293,7 @@ import {
 import {
   detectProjectFormat,
   packProject,
+  resolveUrlCategory,
   unpackProject,
 } from '@freecrawl/db';
 import {
@@ -353,7 +358,13 @@ import {
   redactConfigSecrets,
   splitConfigSecrets,
 } from './config-secrets.js';
-import { coerceAgentConfig } from './agent-config-input.js';
+import {
+  assertRunnableConfig,
+  coerceAgentConfig,
+  coerceAgentOverrides,
+  dropMistypedFields,
+  startUrlProblem,
+} from './agent-config-input.js';
 import { ProjectDb, EXPENSIVE_ISSUE_DEFINITIONS } from '@freecrawl/db';
 import { buildAppMenu, PRODUCT_NAME } from './menu.js';
 import { markSwatch } from './mark-swatch.js';
@@ -464,6 +475,8 @@ import { freezeWatchdog } from './freeze-watchdog.js';
 import { parserPool, ParserTimeoutError } from './parser-pool.js';
 import { parseHtml as inlineParseHtml } from '@freecrawl/core';
 import {
+  BridgeRequestError,
+  refreshMcpDiscovery,
   startMcpBridge,
   stopMcpBridge,
   type BridgeRequestContext,
@@ -605,6 +618,8 @@ class ProjectSession {
   storageModeActive: 'disk' | 'ram' = 'disk';
   lastCrawlConfig: CrawlConfig | null = null;
   latestProgress: CrawlProgress | null = null;
+  /** Why the latest crawl failed, for an agent polling it; null otherwise. */
+  latestCrawlError: string | null = null;
   /**
    * Lease id of this session's live crawl (Issue #12). Set when the MCP
    * bridge acquires the crawl slot, cleared on the crawl's terminal event.
@@ -813,6 +828,7 @@ class ProjectSession {
     }
     this.overviewCache = null;
     this.overviewInFlight = null;
+    refreshMcpDiscovery();
     return database;
   }
 
@@ -1078,9 +1094,11 @@ function resolveBridgeSessionOrError(
       { sessionId: ctx.sessionId },
     );
   }
-  return makeBridgeError('session-not-found', `No such session '${ctx.sessionId}'.`, {
-    sessionId: ctx.sessionId,
-  });
+  return makeBridgeError(
+    'session-not-found',
+    `No such session '${ctx.sessionId}': it was closed, or the app has restarted since.`,
+    { sessionId: ctx.sessionId },
+  );
 }
 
 /**
@@ -1124,8 +1142,14 @@ function bridgeHasAction(name: string): boolean {
   return crawlController?.actions[name] !== undefined;
 }
 
-/** Run an MCP action bound to the request's session, so its DB reads/writes
- *  land on that session's project (a headless agent exports its own data). */
+/**
+ * Run an MCP action bound to the request's session, so its DB reads/writes
+ * land on that session's project (a headless agent exports its own data).
+ *
+ * A session that is gone is an error. It must never fall back to the desktop
+ * window: an agent whose session had expired deleted rows from the user's own
+ * project that way, with ids that meant other pages there.
+ */
 async function bridgeRunAction(
   name: string,
   input: unknown,
@@ -1133,7 +1157,8 @@ async function bridgeRunAction(
 ): Promise<unknown> {
   const action = crawlController?.actions[name];
   if (!action) throw new Error(`unknown action: ${name}`);
-  const sess = resolveBridgeSession(ctx.sessionId) ?? defaultSession;
+  const sess = resolveBridgeSessionOrError(ctx);
+  if ('error' in sess) throw new BridgeRequestError(sess);
   return runInBridgeSession(sess, () => action(input));
 }
 
@@ -1352,6 +1377,20 @@ function bridgeListSessions(): BridgeSessionInfo[] {
   ];
   for (const [id, s] of headlessSessions) out.push(buildSessionInfo(s, id));
   return out;
+}
+
+/** The databases open right now, for the MCP server (`refreshMcpDiscovery`). */
+function bridgeDatabases(): BridgeDatabases {
+  // Before the window's first query opens the database, the saved preference
+  // says which kind it will be.
+  const ram = defaultSession.db
+    ? defaultSession.storageModeActive === 'ram'
+    : prefsCache['storageMode'] === 'ram';
+  const sessions: Record<string, string> = {};
+  for (const [id, s] of headlessSessions) {
+    if (s.scratchPath) sessions[id] = s.scratchPath;
+  }
+  return { dbPath: ram ? null : (defaultSession.scratchPath ?? defaultScratchPath()), sessions };
 }
 
 // ── Global concurrency budget across all live crawls (Issue #12, Faz 4) ──
@@ -2460,7 +2499,8 @@ async function dbCallViaPool<T>(
  * per-project config get/open paths so every read produces a complete,
  * well-formed `CrawlConfig`.
  */
-function mergeCrawlConfig(parsed: Partial<CrawlConfig>): CrawlConfig {
+function mergeCrawlConfig(stored: Partial<CrawlConfig>): CrawlConfig {
+  const parsed = dropMistypedFields(stored);
   return {
     ...DEFAULT_CRAWL_CONFIG,
     ...parsed,
@@ -2582,6 +2622,62 @@ function parseConfigWithEncryptedSecrets(raw: string): Partial<CrawlConfig> | nu
 /** The primary window's scratch project, wiped and reused on every launch. */
 function defaultScratchPath(): string {
   return join(app.getPath('userData'), 'projects', 'default.seoproject');
+}
+
+/** `p` with symlinks resolved, whether or not the file exists yet. */
+function canonicalPath(p: string): string {
+  for (const resolve of [
+    () => realpathSync.native(p),
+    () => join(realpathSync.native(dirname(p)), basename(p)),
+  ]) {
+    try {
+      return resolve();
+    } catch {
+      /* not there — try the folder, then take the path as given */
+    }
+  }
+  return p;
+}
+
+/**
+ * True when `p` is a database the app itself works in: one a session has
+ * open, the launch scratch, or a name the app reserves next to it (those are
+ * deleted as leftovers). Writing a project file over one destroys what is
+ * open and left the app unable to start a crawl, even after a restart.
+ */
+function isAppDatabasePath(p: string): boolean {
+  const target = canonicalPath(resolvePath(p)).replace(/-(wal|shm|journal)$/i, '');
+  const key = projectPathKey(target);
+  const scratch = defaultScratchPath();
+  for (const live of liveWorkingPaths(scratch)) {
+    if (projectPathKey(canonicalPath(live)) === key) return true;
+  }
+  return (
+    projectPathKey(dirname(target)) === projectPathKey(canonicalPath(dirname(scratch))) &&
+    /^(work|agent|window)-/i.test(basename(target))
+  );
+}
+
+/**
+ * Move a launch scratch that is not a database out of the way. Up to v1.1.8 a
+ * project could be saved over it, after which every launch failed with "file
+ * is not a database". The file is kept: it is a saved project, and goes into
+ * Open Recent so it can be found.
+ */
+function setAsideForeignScratch(): void {
+  const path = defaultScratchPath();
+  try {
+    if (!existsSync(path) || statSync(path).size === 0) return;
+    const format = detectProjectFormat(path);
+    if (format === 'sqlite') return;
+    const kept = join(dirname(path), `recovered-${Date.now()}.seoproject`);
+    renameSync(path, kept);
+    for (const suffix of ['-wal', '-shm']) rmSync(path + suffix, { force: true });
+    if (format === 'archive') pushRecentProject(kept, new Date().toISOString());
+    logger.log('warn', 'main', `The scratch project was not a database; kept as ${kept}`);
+  } catch (err) {
+    logger.log('warn', 'main', `Scratch project check failed: ${(err as Error).message}`);
+  }
 }
 
 /** Monotonic suffix so each open gets its own working file. */
@@ -2753,9 +2849,15 @@ function restoreProjectConfig(db: ProjectDb): CrawlConfig | null {
  * Open a project document in the current session. Resolves `false` when the
  * user kept the open project instead (see {@link confirmReplaceUnsaved}).
  */
-async function openProjectAtPath(documentPath: string): Promise<boolean> {
+async function openProjectAtPath(
+  documentPath: string,
+  opts: {
+    /** Skip the unsaved-work question; the caller already has the answer. */
+    discardUnsaved?: boolean;
+  } = {},
+): Promise<boolean> {
   const s = currentSession();
-  if (!(await confirmReplaceUnsaved(s))) return false;
+  if (!opts.discardUnsaved && !(await confirmReplaceUnsaved(s))) return false;
   const open = s.openQueue.then(async () => {
     s.setOpenProgress({ phase: 'opening' });
     try {
@@ -2868,6 +2970,7 @@ async function openProjectInSession(s: ProjectSession, documentPath: string): Pr
   // when the previous project was an in-memory (RAM-only) scratch DB — the
   // pool `swap` below spins the worker pools up against the disk file.
   s.storageModeActive = 'disk';
+  refreshMcpDiscovery();
   // Re-point this session's read-only worker at the new file. `swap`
   // cancels any in-flight requests with `reader-swapped`; the next IPC
   // call hits the freshly opened worker.
@@ -3006,6 +3109,7 @@ async function saveProjectDocument(
     rebind?: boolean;
   } = {},
 ): Promise<{ bytesWritten: number; sourceBytes: number }> {
+  if (isAppDatabasePath(documentPath)) throw new Error(L().errAppDatabaseFile);
   const database = s.getDb();
   // Screenshots sit beside the document rather than inside the archive, so
   // saving has to bring them along and re-point the rows at the new sidecar
@@ -4388,6 +4492,7 @@ function createHeadlessSession(opts: {
   sess.createdAt = Date.now();
   sess.lastUsedAt = Date.now();
   headlessSessions.set(sessionId, sess);
+  refreshMcpDiscovery();
   logger.log(
     'info',
     'mcp-bridge',
@@ -4406,6 +4511,7 @@ async function destroyHeadlessSession(sess: ProjectSession): Promise<void> {
   const id = sess.bridgeSessionId;
   if (id) {
     headlessSessions.delete(id);
+    refreshMcpDiscovery();
     sessionRegistry.dropSession(id);
   }
   if (sess.currentProjectPath) {
@@ -4440,23 +4546,38 @@ async function destroyHeadlessSession(sess: ProjectSession): Promise<void> {
  */
 function validateProjectPath(
   raw: unknown,
-  opts: { mustExist: boolean },
+  opts: {
+    mustExist: boolean;
+    /** The argument's name in the tool, for the message. */
+    field?: string;
+  },
 ): { ok: true; normalized: string } | { ok: false; message: string } {
+  const field = opts.field ?? 'projectPath';
   if (typeof raw !== 'string' || raw.trim() === '') {
-    return { ok: false, message: 'projectPath must be a non-empty string.' };
+    return { ok: false, message: `${field} must be a non-empty string.` };
   }
   const trimmed = raw.trim();
   if (!isAbsolute(trimmed)) {
-    return { ok: false, message: `projectPath must be an absolute path (got '${trimmed}').` };
+    return { ok: false, message: `${field} must be an absolute path (got '${trimmed}').` };
   }
   const normalized = resolvePath(trimmed);
   if (!normalized.toLowerCase().endsWith('.seoproject')) {
-    return { ok: false, message: 'projectPath must end with .seoproject.' };
+    return { ok: false, message: `${field} must end with .seoproject.` };
   }
   // Never let an agent write into the app's own resources (asar / install dir).
   const appDir = resolvePath(app.getAppPath());
   if (normalized.toLowerCase().startsWith(appDir.toLowerCase())) {
-    return { ok: false, message: 'projectPath must be outside the application directory.' };
+    return { ok: false, message: `${field} must be outside the application directory.` };
+  }
+  if (isAppDatabasePath(normalized)) {
+    return {
+      ok: false,
+      message:
+        `${normalized} is a database the app itself is working in, not a saved project. ` +
+        (opts.mustExist
+          ? 'Copy it with project_save_as and use the copy.'
+          : 'Choose a path outside the app data folder.'),
+    };
   }
   if (opts.mustExist) {
     if (!existsSync(normalized)) {
@@ -4479,26 +4600,59 @@ function validateProjectPath(
  * mcp-bridge discovery file). Requires an absolute path outside both.
  * Returns the resolved path or throws with a clear message.
  */
-function assertMcpExportPath(raw: unknown): string {
+function assertMcpExportPath(
+  raw: unknown,
+  opts: {
+    /** The argument's name in the tool, for the message. */
+    field?: string;
+    /** The path names a folder the export creates, parents included. */
+    folder?: boolean;
+  } = {},
+): string {
+  const field = opts.field ?? 'filePath';
+  const refuse = (message: string): never => {
+    throw new BridgeRequestError({ error: 'bad-request', message });
+  };
   if (typeof raw !== 'string' || raw.trim() === '') {
-    throw new Error('filePath is required (MCP cannot open dialogs).');
+    return refuse(`${field} is required (MCP cannot open dialogs).`);
   }
   const trimmed = raw.trim();
   if (!isAbsolute(trimmed)) {
-    throw new Error(`filePath must be an absolute path (got '${trimmed}').`);
+    return refuse(`${field} must be an absolute path (got '${trimmed}').`);
   }
   const normalized = resolvePath(trimmed);
-  const lower = normalized.toLowerCase();
-  const denied = [resolvePath(app.getAppPath()), resolvePath(app.getPath('userData'))];
-  for (const dir of denied) {
-    const d = dir.toLowerCase();
-    if (lower === d || lower.startsWith(d + pathSep.toLowerCase())) {
-      throw new Error(
-        'filePath must be outside the application and application-data directories.',
-      );
+  const key = projectPathKey(canonicalPath(normalized));
+  for (const dir of [app.getAppPath(), app.getPath('userData')]) {
+    const d = projectPathKey(canonicalPath(dir));
+    if (key === d || key.startsWith(d + pathSep)) {
+      return refuse(`${field} must be outside the application and application-data directories.`);
     }
   }
+  if (!opts.folder && !existsSync(dirname(normalized))) {
+    return refuse(`Folder does not exist: ${dirname(normalized)}`);
+  }
   return normalized;
+}
+
+/** `validateProjectPath` for an action, which answers by throwing. */
+function assertMcpProjectPath(raw: unknown, field: string): string {
+  const v = validateProjectPath(raw, { mustExist: false, field });
+  if (!v.ok) throw new BridgeRequestError({ error: 'invalid-project-path', message: v.message });
+  return v.normalized;
+}
+
+/**
+ * A `category` argument as the database knows it. The queries treat an
+ * unknown one as "no filter", so a typo used to export every row, or send
+ * every page to a paid AI provider.
+ */
+function agentCategory(raw: unknown): UrlCategory | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  try {
+    return resolveUrlCategory(raw);
+  } catch (err) {
+    throw new BridgeRequestError({ error: 'bad-request', message: (err as Error).message });
+  }
 }
 
 /**
@@ -8013,6 +8167,7 @@ function registerIpc(): void {
     crawler.on('error', (msg: string) => {
       if (sess.activeCrawler !== crawler) return;
       logger.log('error', 'crawler', msg, undefined, sess.logTag);
+      sess.latestCrawlError = msg;
       sess.send(IPC.crawlError, msg);
       // A crawl that errors out still holds the lease — release it so the
       // queue drains instead of stalling on a dead crawl.
@@ -8618,6 +8773,23 @@ function registerIpc(): void {
       },
     });
     sess.activeCrawler = crawler;
+    // The crawler's first frame waits for a database pass. Until it came, the
+    // previous crawl's last frame stood here, and an agent polling right
+    // after start_crawl took its `running: false` for the end of this crawl.
+    sess.latestProgress = {
+      discovered: 0,
+      crawled: 0,
+      failed: 0,
+      pending: 0,
+      currentDepth: 0,
+      urlsPerSecond: 0,
+      elapsedMs: 0,
+      avgResponseTimeMs: 0,
+      running: true,
+      paused: false,
+      startUrl: config.startUrl,
+    };
+    sess.latestCrawlError = null;
     attachCrawlerListeners(crawler, sess);
     crawler.on('done', () => {
       // Best-effort dispose — keeps Chromium from lingering after a
@@ -8635,6 +8807,11 @@ function registerIpc(): void {
       const msg = err instanceof Error ? err.message : String(err);
       crawler.emit('error', `Crawl aborted by unexpected error: ${msg}`);
       releaseCrawlPowerBlocker(crawler);
+      // It may have died before its own final frame.
+      if (sess.activeCrawler === crawler && sess.latestProgress?.running) {
+        sess.latestProgress = { ...sess.latestProgress, running: false };
+        sess.send(IPC.crawlProgress, sess.latestProgress);
+      }
     });
     // A new crawl joined the pool — reshare the global concurrency budget
     // across every live crawl so parallel agents don't oversubscribe.
@@ -8906,26 +9083,22 @@ function registerIpc(): void {
   // ai-run / seo-run): an explicit `urls` array wins; otherwise pull from
   // the active project by `category` (+ optional `search`), capped by
   // `limit` (default 100, max 5000). `truncated` flags when the category
-  // matched more rows than the cap. Category resolution is preferred over
-  // a giant `urls` array because the bridge caps request bodies at 64 KB.
+  // matched more rows than the cap.
   function resolveActionUrls(input: {
     urls?: unknown;
     category?: unknown;
     search?: unknown;
     limit?: unknown;
   }): { urls: string[]; truncated: boolean } {
-    const explicit = Array.isArray(input.urls)
-      ? input.urls.filter(
-          (u): u is string => typeof u === 'string' && u.length > 0,
-        )
-      : [];
-    if (explicit.length > 0) {
+    // An empty list means no URLs. It must not fall through to the category
+    // default, which is every page.
+    if (Array.isArray(input.urls)) {
+      const explicit = input.urls.filter(
+        (u): u is string => typeof u === 'string' && u.length > 0,
+      );
       return { urls: Array.from(new Set(explicit)), truncated: false };
     }
-    const category =
-      typeof input.category === 'string'
-        ? (input.category as UrlCategory)
-        : 'all';
+    const category = agentCategory(input.category) ?? 'all';
     const search = typeof input.search === 'string' ? input.search : undefined;
     const limit =
       typeof input.limit === 'number' && Number.isFinite(input.limit)
@@ -8961,7 +9134,7 @@ function registerIpc(): void {
       const filePath = assertMcpExportPath(i.filePath);
       const { rowsWritten } = await exportUrlsToCsv(getDb(), filePath, {
         selectedIds: i.selectedIds,
-        category: i.category,
+        category: agentCategory(i.category),
       });
       return { filePath, rowsWritten };
     },
@@ -8972,7 +9145,7 @@ function registerIpc(): void {
       const { rowsWritten } = await exportUrlsToJson(getDb(), filePath, {
         selectedIds: i.selectedIds,
         pretty: i.pretty,
-        category: i.category,
+        category: agentCategory(i.category),
       });
       return { filePath, rowsWritten };
     },
@@ -8982,7 +9155,7 @@ function registerIpc(): void {
       const filePath = assertMcpExportPath(i.filePath);
       const { rowsWritten } = await exportUrlsToXml(getDb(), filePath, {
         selectedIds: i.selectedIds,
-        category: i.category,
+        category: agentCategory(i.category),
       });
       return { filePath, rowsWritten };
     },
@@ -9065,6 +9238,12 @@ function registerIpc(): void {
     'compare-load': async (input) => {
       const i = input as CompareLoadInput;
       if (!i.filePath) throw new Error('filePath is required (MCP cannot open dialogs).');
+      if (isAppDatabasePath(i.filePath)) {
+        throw new BridgeRequestError({
+          error: 'invalid-project-path',
+          message: `${i.filePath} is a database the app itself is working in. Compare with a saved .seoproject.`,
+        });
+      }
       // Same path as the IPC handler: a private working copy, so the
       // compared file is never created, migrated or locked.
       const summary = await withCompareSource(i.filePath, (otherDb) =>
@@ -9111,6 +9290,7 @@ function registerIpc(): void {
       }
       const sess = currentSession();
       const urls = sess.getDb().getUrlsByIds(ids);
+      if (urls.length === 0) throw new Error('None of these ids exist in this project.');
       const wasRunning = sess.activeCrawler?.isRunning === true;
       await launchRespider(sess, urls);
       fireDataChanged();
@@ -9122,9 +9302,10 @@ function registerIpc(): void {
       if (!Array.isArray(ids) || ids.length === 0) {
         throw new Error('urlIds is required (non-empty array).');
       }
+      const removed = getDb().getUrlsByIds(ids).length;
       getDb().deleteUrls(ids);
       fireDataChanged();
-      return { removed: ids.length };
+      return { removed };
     },
 
     'data-delete-by-domain': async (input) => {
@@ -9173,10 +9354,13 @@ function registerIpc(): void {
 
     'export-tabular': async (input) => {
       const i = input as ExportTabularInput;
-      const filePath = assertMcpExportPath(i.filePath);
+      // CSV / JSON / XML write one file per section into a folder.
+      const filePath = assertMcpExportPath(i.filePath, { folder: i.format !== 'xlsx' });
       return exportTabular(getDb(), filePath, {
         format: i.format,
-        sections: i.sections,
+        sections: i.sections.map((s) =>
+          s.category ? { ...s, category: agentCategory(s.category) } : s,
+        ),
         columns: i.columns,
         selectedIds: i.selectedIds,
         search: i.search,
@@ -9203,10 +9387,12 @@ function registerIpc(): void {
       // ranges at launch time; field *types* are checked here, because a
       // client may send undeclared values as strings ("false" is truthy).
       const cfg = coerceAgentConfig(input);
-      currentSession().lastCrawlConfig = keepStoredSecrets(
+      const next = keepStoredSecrets(
         { ...DEFAULT_CRAWL_CONFIG, ...cfg },
         currentSession().lastCrawlConfig,
       );
+      assertRunnableConfig(next);
+      currentSession().lastCrawlConfig = next;
       try {
         getDb().setMeta(
           'lastCrawlConfig',
@@ -9309,12 +9495,12 @@ function registerIpc(): void {
 
     'crawl-path': async (input) => {
       const i = (input ?? {}) as { urlId?: number; url?: string };
-      let id = i.urlId;
-      if (id === undefined && typeof i.url === 'string') {
-        id = getDb().getUrlIdByUrl(i.url) ?? undefined;
-      }
-      if (id === undefined) {
-        return { path: [], reachedRoot: false };
+      const id = i.urlId ?? (typeof i.url === 'string' ? getDb().findUrlId(i.url) : null);
+      if (id === null || !getDb().getUrlRowById(id)) {
+        throw new BridgeRequestError({
+          error: 'bad-request',
+          message: `URL not found in this project: ${i.url ?? i.urlId ?? '(pass url or urlId)'}`,
+        });
       }
       return getDb().crawlPath(id);
     },
@@ -9883,8 +10069,11 @@ function registerIpc(): void {
     // here with explicit paths (an agent can't drive a save/open dialog). ----
 
     'export-bulk': async (input) => {
-      const dir = (input as { outputDir?: string }).outputDir;
-      if (!dir) throw new Error('outputDir is required (MCP cannot open dialogs).');
+      const dir = assertMcpExportPath((input as { outputDir?: string }).outputDir, {
+        field: 'outputDir',
+        folder: true,
+      });
+      await mkdir(dir, { recursive: true });
       return runBulkExport(getDb(), dir);
     },
 
@@ -9893,8 +10082,7 @@ function registerIpc(): void {
       // agent-made snapshot is a normal project file. Unlike the desktop
       // handler this does NOT bind the session to it — an agent taking a
       // snapshot shouldn't yank the UI onto a different document.
-      const target = (input as { filePath?: string }).filePath;
-      if (!target) throw new Error('filePath is required (MCP cannot open dialogs).');
+      const target = assertMcpProjectPath((input as { filePath?: string }).filePath, 'filePath');
       const sess = currentSession();
       const wasDirty = sess.dirty;
       const boundPath = sess.currentProjectPath;
@@ -9908,14 +10096,14 @@ function registerIpc(): void {
 
     'project-save-encrypted': async (input) => {
       const i = input as { filePath?: string; password?: string };
-      if (!i.filePath) throw new Error('filePath is required.');
+      const filePath = assertMcpExportPath(i.filePath);
       if (!i.password) throw new Error('password is required.');
       const tmpPath = join(app.getPath('temp'), `freecrawl-enc-${Date.now()}.seoproject`);
       try {
         await snapshotDatabaseWithTitle(currentSession(), tmpPath);
         const { encryptFile } = await import('./project-encryption.js');
-        const result = await encryptFile(tmpPath, i.filePath, i.password);
-        return { filePath: i.filePath, bytesWritten: result.bytesWritten };
+        const result = await encryptFile(tmpPath, filePath, i.password);
+        return { filePath, bytesWritten: result.bytesWritten };
       } finally {
         try {
           const { unlinkSync } = await import('node:fs');
@@ -9929,18 +10117,30 @@ function registerIpc(): void {
     'project-open-encrypted': async (input) => {
       // Decrypt a .seoproject.enc to an explicit destination, then make it
       // the desktop's active project (this DOES switch the UI).
-      const i = input as { filePath?: string; password?: string; destPath?: string };
+      const i = input as {
+        filePath?: string;
+        password?: string;
+        destPath?: string;
+        force?: boolean;
+      };
       if (!i.filePath) throw new Error('filePath is required (source .seoproject.enc).');
       if (!i.password) throw new Error('password is required.');
-      if (!i.destPath) throw new Error('destPath is required (output .seoproject path).');
-      const { decryptFile } = await import('./project-encryption.js');
-      await decryptFile(i.filePath, i.destPath, i.password);
-      if (!(await openProjectAtPath(i.destPath))) {
-        throw new Error(
-          `Decrypted to ${i.destPath}, but the desktop user kept their unsaved project open.`,
-        );
+      const destPath = assertMcpProjectPath(i.destPath, 'destPath');
+      const sess = currentSession();
+      // The window would ask its user about unsaved work, and the agent would
+      // wait for an answer nobody may be there to give.
+      if (sess.kind !== 'headless' && sess.dirty && i.force !== true) {
+        throw new BridgeRequestError({
+          error: 'project-locked',
+          message:
+            'The desktop window has unsaved work, which opening another project drops. To keep ' +
+            'it, write a copy with project_save_as first; then call again with force:true.',
+        });
       }
-      return { filePath: i.destPath };
+      const { decryptFile } = await import('./project-encryption.js');
+      await decryptFile(i.filePath, destPath, i.password);
+      await openProjectAtPath(destPath, { discardUnsaved: true });
+      return { filePath: destPath };
     },
   };
 
@@ -10239,6 +10439,7 @@ function registerIpc(): void {
       const dstPath = save.filePath;
 
       try {
+        if (isAppDatabasePath(dstPath)) return { error: L().errAppDatabaseFile };
         const { decryptFile } = await import('./project-encryption.js');
         await decryptFile(srcPath, dstPath, password);
         if (!(await openProjectAtPath(dstPath))) return null;
@@ -11594,12 +11795,20 @@ logger.log('info', 'main', `App bootstrap — Node ${process.version} on ${proce
 // covered — including the popups and any window added later.
 installWebContentsPolicy();
 
-// The product name, before any menu, window or dialog reads `app.name`.
-// package.json's `name` is the workspace id, so macOS showed "About /
-// Hide / Quit @freecrawl/desktop". Electron fixed the userData path from
-// the original name before this file ran, so profiles, settings and the
-// single-instance lock stay exactly where they were.
-app.setName(PRODUCT_NAME);
+// Renaming the app is not cosmetic. Electron names the userData folder after
+// `app.name` when it first resolves it, so v1.1.8, which renamed the app here
+// unconditionally, moved everyone to an empty folder: settings, saved
+// credentials and the Google connection stayed behind in the old one. Every
+// earlier version, installed or from source, ran under package.json's
+// workspace id, so an install that already has that folder keeps the name
+// and finds everything where it was; only a fresh install takes the product
+// name. Nothing the user sees depends on it: the menus and the About panel
+// use PRODUCT_NAME, and every dialog has a title. The MCP server looks in
+// both folders (apps/mcp-server/src/project-resolver.ts).
+const LEGACY_APP_NAME = '@freecrawl/desktop';
+if (!existsSync(join(app.getPath('appData'), LEGACY_APP_NAME))) {
+  app.setName(PRODUCT_NAME);
+}
 if (process.platform === 'darwin') {
   app.setAboutPanelOptions({ applicationName: PRODUCT_NAME, applicationVersion: app.getVersion() });
 }
@@ -11767,10 +11976,17 @@ void app.whenReady().then(async () => {
   // Upgrade it first, on a worker, before IPC can reach it. It is wiped as
   // soon as it opens, so its crawl rows are dropped instead of rewritten:
   // milliseconds, where upgrading a large crawl could take seconds.
+  //
+  // Compacted here too. Wiping it never made the file smaller, so it stayed
+  // the size of the largest crawl it had ever held (a 20 GB file with no
+  // rows was seen). Once the rows are gone a VACUUM copies almost nothing,
+  // and the main-thread wipe that follows finds the tables already empty.
+  setAsideForeignScratch();
   if (prefsCache['storageMode'] !== 'ram') {
     try {
       await upgradeProjectOffThread(defaultSession.scratchPath ?? defaultScratchPath(), {
         discardCrawlData: true,
+        compact: true,
       });
     } catch (err) {
       logger.log(
@@ -11818,6 +12034,7 @@ void app.whenReady().then(async () => {
           sessionIdleTtlMs: sessionIdleTtlMs(),
         },
       }),
+      getDatabases: bridgeDatabases,
       startCrawl: async (
         input: McpStartCrawlInput,
         ctx: BridgeRequestContext,
@@ -11884,12 +12101,60 @@ void app.whenReady().then(async () => {
             'List mode needs at least one http(s) URL — pass `urlList`, or save a list in the desktop app first.',
           );
         }
+        const resolveConfig = (
+          savedBase: CrawlConfig | null,
+          overrides: Partial<CrawlConfig>,
+        ): CrawlConfig => {
+          const base: CrawlConfig = savedBase ?? { ...DEFAULT_CRAWL_CONFIG };
+          return keepStoredSecrets(
+            {
+              ...base,
+              ...overrides,
+              mode,
+              ...(mode === 'list' ? { urlList: listUrls } : {}),
+              startUrl: (input.startUrl ?? base.startUrl ?? '').trim(),
+            },
+            base,
+          );
+        };
+        // Check the whole request before taking the crawl slot: a call that
+        // cannot run must not wait in the queue, or stop someone's crawl to
+        // take over.
+        let overrides: Partial<CrawlConfig>;
+        let planned: CrawlConfig;
+        try {
+          overrides = coerceAgentOverrides(input.configOverrides);
+          planned = resolveConfig(sess.lastCrawlConfig, overrides);
+          assertRunnableConfig(planned);
+        } catch (err) {
+          return makeBridgeError('bad-request', (err as Error).message);
+        }
+        if (mode !== 'list') {
+          if (!planned.startUrl) {
+            return makeBridgeError(
+              'bad-request',
+              'startUrl is empty — pass it in the request or run a crawl from the desktop UI at least once so the bridge has a saved default.',
+            );
+          }
+          const problem = startUrlProblem(planned.startUrl);
+          if (problem) return makeBridgeError('bad-request', problem);
+        }
+        // The launch would ask the user to download the browser and leave the
+        // agent waiting for the answer.
+        if (
+          planned.renderingMode === 'js' &&
+          !planned.jsRender.browserChannel &&
+          !chromiumInstalled()
+        ) {
+          return makeBridgeError(
+            'unsupported-feature',
+            'JavaScript rendering is on, but its browser is not installed. Start one crawl with ' +
+              'JavaScript rendering from the desktop app to download it, or pass ' +
+              "configOverrides: { renderingMode: 'text' }.",
+          );
+        }
         // Arbitrate the crawl slot before launching anything.
-        const startUrlForLease = (
-          mode === 'list'
-            ? (listUrls[0] ?? '')
-            : (input.startUrl ?? sess.lastCrawlConfig?.startUrl ?? '')
-        ).trim();
+        const startUrlForLease = mode === 'list' ? (listUrls[0] ?? '') : planned.startUrl;
         const gate = await sessionRegistry.acquireCrawl(ctx.sessionId, {
           clientId: ctx.clientId,
           startUrl: startUrlForLease,
@@ -11897,30 +12162,15 @@ void app.whenReady().then(async () => {
           queueTimeoutMs: input.queueTimeoutMs,
         });
         if (!gate.ok) return makeBridgeError(gate.error, gate.message, gate.details);
+        if (gate.queued && ctx.clientGone?.()) {
+          sessionRegistry.releaseCrawl(ctx.sessionId, gate.crawlId);
+          return makeBridgeError('queue-timeout', 'The client disconnected while it was queued.');
+        }
         // We hold the lease; launch under the target session.
         try {
           return await runInBridgeSession(sess, async () => {
             const savedBase = sess.lastCrawlConfig;
-            const base: CrawlConfig =
-              savedBase !== null ? savedBase : { ...DEFAULT_CRAWL_CONFIG };
-            const overrides = input.configOverrides ?? {};
-            const resolved: CrawlConfig = keepStoredSecrets(
-              {
-                ...base,
-                ...overrides,
-                mode,
-                ...(mode === 'list' ? { urlList: listUrls } : {}),
-                startUrl: (input.startUrl ?? base.startUrl ?? '').trim(),
-              },
-              base,
-            );
-            if (mode !== 'list' && !resolved.startUrl) {
-              sessionRegistry.releaseCrawl(ctx.sessionId, gate.crawlId);
-              return makeBridgeError(
-                'bad-request',
-                'startUrl is empty — pass it in the request or run a crawl from the desktop UI at least once so the bridge has a saved default.',
-              );
-            }
+            const resolved = resolveConfig(savedBase, overrides);
             if (gate.tookOver) {
               logger.log(
                 'warn',
@@ -11928,7 +12178,25 @@ void app.whenReady().then(async () => {
                 `Client ${ctx.clientId ?? '(anonymous)'} took over the running crawl in session '${ctx.sessionId}'.`,
               );
             }
-            await crawlController!.launchCrawl(resolved);
+            try {
+              await crawlController!.launchCrawl(resolved);
+            } catch (err) {
+              // The launch stores its config before the crawler reads it. Put
+              // the previous one back, or every later crawl inherits the
+              // settings that just failed.
+              sess.lastCrawlConfig = savedBase;
+              try {
+                sess
+                  .getDb()
+                  .setMeta(
+                    'lastCrawlConfig',
+                    savedBase ? serializeConfigWithEncryptedSecrets(savedBase) : '',
+                  );
+              } catch {
+                /* the launch error below is the one to report */
+              }
+              throw err;
+            }
             sess.currentCrawlId = gate.crawlId;
             return {
               ok: true,
@@ -11991,20 +12259,13 @@ void app.whenReady().then(async () => {
       closeSession: bridgeCloseSession,
       saveSession: bridgeSaveSession,
       listSessions: bridgeListSessions,
-      getCrawlProgress: (ctx): BridgeProgressResult => {
-        const sess = resolveBridgeSession(ctx.sessionId);
-        if (!sess) {
-          return {
-            progress: null,
-            crawlId: null,
-            sessionId: ctx.sessionId,
-            ownerClientId: null,
-            ownedByCaller: false,
-          };
-        }
+      getCrawlProgress: (ctx): BridgeResult<BridgeProgressResult> => {
+        const sess = resolveBridgeSessionOrError(ctx);
+        if ('error' in sess) return sess;
         const lease = sessionRegistry.peekLease(ctx.sessionId);
         return {
           progress: sess.latestProgress,
+          error: sess.latestCrawlError,
           crawlId: sess.currentCrawlId ?? lease?.crawlId ?? null,
           sessionId: ctx.sessionId,
           ownerClientId: lease?.ownerClientId ?? null,
@@ -12014,7 +12275,8 @@ void app.whenReady().then(async () => {
         };
       },
       getProjectInfo: (ctx) => {
-        const sess = resolveBridgeSession(ctx.sessionId) ?? defaultSession;
+        const sess = resolveBridgeSessionOrError(ctx);
+        if ('error' in sess) return sess;
         let urlsCrawled = 0;
         try {
           urlsCrawled = sess.getDb().countUrls();

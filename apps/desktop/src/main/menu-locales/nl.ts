@@ -316,4 +316,6 @@ export const MENU_NL: MenuLabels = {
   fileExit: "Afsluiten",
   fileQuit: "Stop",
   errNotAProject: "Dit bestand is geen FreeCrawl-project (onbekende indeling). Het is mogelijk beschadigd of van een ander type.",
+  errAppDatabaseFile: "FreeCrawl bewaart de gegevens van een geopend project in dit bestand. Kies een andere naam of map.",
+  errMcpCommandNotFound: "De opdracht \"{command}\" is niet gevonden. Installeer deze of geef het volledige pad op.",
 };

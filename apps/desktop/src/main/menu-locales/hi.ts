@@ -359,4 +359,6 @@ export const MENU_HI: MenuLabels = {
   fileExit: "बाहर निकलें",
   fileQuit: "बाहर निकलें",
   errNotAProject: "यह फ़ाइल FreeCrawl प्रोजेक्ट नहीं है (अपरिचित फ़ॉर्मेट)। यह दूषित हो सकती है या किसी अन्य प्रकार की फ़ाइल हो सकती है।",
+  errAppDatabaseFile: "FreeCrawl खुले प्रोजेक्ट का डेटा इसी फ़ाइल में रखता है। कोई दूसरा नाम या फ़ोल्डर चुनें।",
+  errMcpCommandNotFound: "कमांड \"{command}\" नहीं मिला। इसे इंस्टॉल करें या इसका पूरा पाथ लिखें।",
 };

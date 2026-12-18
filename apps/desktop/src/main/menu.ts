@@ -1,4 +1,4 @@
-import { Menu, BrowserWindow, app, shell, type MenuItemConstructorOptions } from 'electron';
+import { Menu, BrowserWindow, shell, type MenuItemConstructorOptions } from 'electron';
 import { basename } from 'node:path';
 import { IPC, type MenuEvent, type UiTheme } from '@freecrawl/shared-types';
 import { getMenuLabels, type MenuLang } from './menu-i18n.js';
@@ -10,9 +10,9 @@ function send(event: MenuEvent): void {
 
 /**
  * The product's name as users see it (the bundle name on macOS, the window
- * title). `index.ts` sets it as `app.name` at startup — package.json's
- * `name` is the workspace id `@freecrawl/desktop`, which Electron otherwise
- * shows in "About / Hide / Quit …" and as the default dialog title.
+ * title). The macOS app menu uses it directly: `app.name` stays
+ * package.json's workspace id `@freecrawl/desktop` on installs that predate
+ * v1.1.8, because renaming the app moves its userData (see `index.ts`).
  */
 export const PRODUCT_NAME = 'FreeCrawl SEO Tool';
 
@@ -78,17 +78,17 @@ export function buildAppMenu(handlers: AppMenuHandlers): Menu {
     ...(isMac
       ? ([
           {
-            label: app.name,
+            label: PRODUCT_NAME,
             submenu: [
-              { role: 'about' as const, label: L.appMenuAbout.replace('{name}', app.name) },
+              { role: 'about' as const, label: L.appMenuAbout.replace('{name}', PRODUCT_NAME) },
               { type: 'separator' as const },
               { role: 'services' as const, label: L.appMenuServices },
               { type: 'separator' as const },
-              { role: 'hide' as const, label: L.appMenuHide.replace('{name}', app.name) },
+              { role: 'hide' as const, label: L.appMenuHide.replace('{name}', PRODUCT_NAME) },
               { role: 'hideOthers' as const, label: L.appMenuHideOthers },
               { role: 'unhide' as const, label: L.appMenuShowAll },
               { type: 'separator' as const },
-              { role: 'quit' as const, label: L.appMenuQuit.replace('{name}', app.name) },
+              { role: 'quit' as const, label: L.appMenuQuit.replace('{name}', PRODUCT_NAME) },
             ],
           },
         ] as MenuItemConstructorOptions[])

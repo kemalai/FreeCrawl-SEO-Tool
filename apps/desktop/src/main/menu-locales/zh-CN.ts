@@ -354,4 +354,6 @@ export const MENU_ZH_CN: MenuLabels = {
   fileExit: "退出",
   fileQuit: "退出",
   errNotAProject: "此文件不是 FreeCrawl 项目（无法识别的格式），可能已损坏或属于其他文件类型。",
+  errAppDatabaseFile: "FreeCrawl 正在用此文件保存已打开项目的数据。请选择其他名称或文件夹。",
+  errMcpCommandNotFound: "找不到命令 \"{command}\"。请安装该命令，或填写其完整路径。",
 };

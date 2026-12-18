@@ -10,7 +10,7 @@
  * that never replied, and an unresolved `npx` looks like a missing package.
  */
 import { existsSync } from 'node:fs';
-import { delimiter, isAbsolute, join } from 'node:path';
+import { win32 } from 'node:path';
 
 /** Namespace prefix for MCP-provided tools in the LLM's tool list. */
 export const MCP_TOOL_PREFIX = 'mcp__';
@@ -24,12 +24,17 @@ const MAX_TOOL_NAME = 64;
 
 export interface RpcEnvelope {
   id?: number | string | null;
+  /** Set on a request or notification the server sends us. Its `id` is the
+   *  server's own and may equal one of ours, so such a frame must never be
+   *  taken for an answer. */
+  method?: string;
   result?: unknown;
   error?: { message?: string; code?: number };
 }
 
 /**
- * Pull the response for `id` out of a Streamable-HTTP body.
+ * Pull the response for `id` out of a Streamable-HTTP body. Requests and
+ * notifications the server sends along are skipped.
  *
  * The transport may answer with a single JSON-RPC object, a batch array,
  * or an SSE stream carrying one frame per `data:` line. Falls back to the
@@ -41,7 +46,7 @@ export function extractJsonRpcMessage(body: string, id: number): RpcEnvelope | n
   if (!text) return null;
   if (text.startsWith('{') || text.startsWith('[')) {
     const parsed = JSON.parse(text) as RpcEnvelope | RpcEnvelope[];
-    const list = Array.isArray(parsed) ? parsed : [parsed];
+    const list = (Array.isArray(parsed) ? parsed : [parsed]).filter((m) => !m.method);
     return list.find((m) => Number(m.id) === id) ?? list[0] ?? null;
   }
   let found: RpcEnvelope | null = null;
@@ -51,6 +56,7 @@ export function extractJsonRpcMessage(body: string, id: number): RpcEnvelope | n
     if (!payload || payload === '[DONE]') continue;
     try {
       const parsed = JSON.parse(payload) as RpcEnvelope;
+      if (parsed.method) continue;
       if (Number(parsed.id) === id) return parsed;
       found ??= parsed;
     } catch {
@@ -93,6 +99,8 @@ export function resolveExecutable(
   exists: (p: string) => boolean = existsSync,
 ): string {
   if (platform !== 'win32') return command;
+  // Windows rules whatever system this runs on.
+  const { delimiter, isAbsolute, join } = win32;
   if (isAbsolute(command) || command.includes('/') || command.includes('\\')) {
     return command;
   }

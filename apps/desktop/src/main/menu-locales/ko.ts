@@ -356,4 +356,6 @@ export const MENU_KO: MenuLabels = {
   fileExit: "끝내기",
   fileQuit: "종료",
   errNotAProject: "이 파일은 FreeCrawl 프로젝트가 아닙니다(인식할 수 없는 형식). 손상되었거나 다른 유형의 파일일 수 있습니다.",
+  errAppDatabaseFile: "FreeCrawl이 열려 있는 프로젝트의 데이터를 이 파일에 보관하고 있습니다. 다른 이름이나 폴더를 선택하세요.",
+  errMcpCommandNotFound: "\"{command}\" 명령을 찾을 수 없습니다. 설치하거나 전체 경로를 입력하세요.",
 };

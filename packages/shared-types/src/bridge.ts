@@ -42,6 +42,7 @@ export type BridgeErrorCode =
   | 'invalid-project-path' // 400 — projectPath failed validation
   | 'unsupported-feature' // 501 — feature not available on this desktop build
   | 'queue-timeout' // 504 — queued crawl waited past its timeout
+  | 'payload-too-large' // 413 — request body over the bridge's cap
   | 'bad-request' // 400 — malformed body / missing required field
   | 'internal-error'; // 500 — unexpected failure
 
@@ -88,8 +89,8 @@ export interface McpStartCrawlInput {
   onBusy?: OnBusy;
   /** Max wait for `onBusy: 'queue'` before giving up with `queue-timeout`. */
   queueTimeoutMs?: number;
-  /** Whitelisted CrawlConfig field overrides — a narrow contract so MCP
-   *  can't smuggle in fields we'd rather validate. */
+  /** CrawlConfig field overrides. Checked on arrival: an unknown field, a
+   *  wrong type or an impossible value fails the call before anything runs. */
   configOverrides?: {
     scope?: CrawlConfig['scope'];
     maxDepth?: number;
@@ -133,6 +134,8 @@ export interface BridgeCrawlInfo {
 /** Progress reply for `GET /v1/crawl/progress`. */
 export interface BridgeProgressResult {
   progress: CrawlProgress | null;
+  /** Last error the latest crawl reported, e.g. an unreachable start URL. */
+  error?: string | null;
   crawlId: string | null;
   sessionId: string;
   ownerClientId: string | null;
@@ -209,6 +212,28 @@ export interface BridgeSessionSaveInput {
 export interface BridgeSessionSaveResult {
   filePath: string;
   bytesWritten: number;
+}
+
+/**
+ * The databases the desktop app has open right now. Published in the
+ * discovery file and kept current there, so the MCP server can follow the
+ * desktop window to another project, and notice that its own session is gone,
+ * without a round trip to a possibly busy app.
+ */
+export interface BridgeDatabases {
+  /** The desktop window's live database; null in RAM-only storage mode. */
+  dbPath: string | null;
+  /** Live headless sessions: id → database. */
+  sessions: Record<string, string>;
+}
+
+/** `<userData>/mcp-bridge.json`. Apps up to v1.1.8 do not write the
+ *  `BridgeDatabases` fields. */
+export interface BridgeDiscoveryFile extends Partial<BridgeDatabases> {
+  port: number;
+  token: string;
+  pid: number;
+  version: number;
 }
 
 /** Reply for `GET /v1/capabilities`. Absent route ⇒ v1 desktop. */

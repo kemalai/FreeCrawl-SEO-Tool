@@ -10,11 +10,12 @@ const init = workerData as UpgradeWorkerInit;
 const post = (msg: UpgradeWorkerMessage): void => parentPort?.postMessage(msg);
 
 try {
-  upgradeProjectFile(init.dbPath, {
+  const compacted = upgradeProjectFile(init.dbPath, {
     discardCrawlData: init.discardCrawlData,
+    compact: init.compact,
     onProgress: (progress) => post({ type: 'progress', progress }),
   });
-  post({ type: 'done' });
+  post({ type: 'done', compacted });
 } catch (err) {
   post({ type: 'error', message: err instanceof Error ? err.message : String(err) });
 }

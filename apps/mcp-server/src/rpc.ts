@@ -63,47 +63,56 @@ export class JsonRpcServer {
     process.stdin.on('end', () => process.exit(0));
   }
 
-  private write(msg: JsonRpcSuccess | JsonRpcError): void {
+  private write(msg: JsonRpcSuccess | JsonRpcError | (JsonRpcSuccess | JsonRpcError)[]): void {
     process.stdout.write(JSON.stringify(msg) + '\n');
   }
 
   private async handleLine(line: string): Promise<void> {
-    let req: JsonRpcRequest;
+    let parsed: unknown;
     try {
-      req = JSON.parse(line) as JsonRpcRequest;
+      parsed = JSON.parse(line);
     } catch {
-      this.log('parse error', line);
+      this.log('parse error', line.slice(0, 200));
+      this.write({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
       return;
     }
-    const id = req.id ?? null;
+    // Protocol 2025-03-26 allows batches.
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      const replies = (await Promise.all(parsed.map((req) => this.answer(req)))).filter(
+        (reply) => reply !== null,
+      );
+      if (replies.length > 0) this.write(replies);
+      return;
+    }
+    const reply = await this.answer(parsed);
+    if (reply) this.write(reply);
+  }
+
+  /** The response to one message, or null for a notification. */
+  private async answer(message: unknown): Promise<JsonRpcSuccess | JsonRpcError | null> {
+    const req = message as Partial<JsonRpcRequest> | null;
+    const id = req?.id ?? null;
+    if (typeof req !== 'object' || req === null || typeof req.method !== 'string') {
+      return { jsonrpc: '2.0', id, error: { code: -32600, message: 'Invalid request' } };
+    }
     const handler = this.handlers.get(req.method);
     // Notifications (no `id`) get no response, even on miss.
-    const isNotification = req.id === undefined || req.id === null;
+    const isNotification = id === null;
     if (!handler) {
-      if (!isNotification) {
-        this.write({
-          jsonrpc: '2.0',
-          id,
-          error: { code: -32601, message: `Method not found: ${req.method}` },
-        });
-      }
-      return;
+      if (isNotification) return null;
+      return {
+        jsonrpc: '2.0',
+        id,
+        error: { code: -32601, message: `Method not found: ${req.method}` },
+      };
     }
     try {
       const result = await handler(req.params);
-      if (!isNotification) {
-        this.write({ jsonrpc: '2.0', id, result });
-      }
+      return isNotification ? null : { jsonrpc: '2.0', id, result };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.log('handler error', req.method, msg);
-      if (!isNotification) {
-        this.write({
-          jsonrpc: '2.0',
-          id,
-          error: { code: -32000, message: msg },
-        });
-      }
+      return isNotification ? null : { jsonrpc: '2.0', id, error: { code: -32000, message: msg } };
     }
   }
 }

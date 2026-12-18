@@ -13,7 +13,8 @@
  *   - Bound to `127.0.0.1` only. No external network exposure.
  *   - Auth via a `Bearer <token>` header. The token is 32 random
  *     bytes hex, written to `userData/mcp-bridge.json` on app launch
- *     and removed on app quit. The file lives in the user's profile
+ *     and removed on app quit. The file also lists the databases the app
+ *     has open (`refreshMcpDiscovery`). It lives in the user's profile
  *     directory whose default ACL already restricts read access to
  *     the user (Windows %APPDATA%, macOS ~/Library, Linux ~/.config),
  *     and we additionally `chmod 600` on POSIX as defence-in-depth.
@@ -46,10 +47,12 @@
 
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
-import { writeFileSync, unlinkSync, chmodSync, existsSync } from 'node:fs';
+import { writeFileSync, unlinkSync, chmodSync, existsSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
   BridgeCapabilities,
+  BridgeDatabases,
+  BridgeDiscoveryFile,
   BridgeErrorBody,
   BridgeErrorCode,
   BridgeProgressResult,
@@ -75,6 +78,17 @@ import {
 export interface BridgeRequestContext {
   sessionId: string;
   clientId: string | null;
+  /** True once the caller has hung up. A crawl can wait in the queue for
+   *  minutes; nobody would own one that started after its client exited. */
+  clientGone?: () => boolean;
+}
+
+/** Thrown by an action to answer with a typed error instead of a 500. */
+export class BridgeRequestError extends Error {
+  constructor(readonly body: BridgeErrorBody) {
+    super(body.message);
+    this.name = 'BridgeRequestError';
+  }
 }
 
 /** Either a typed error the route should surface, or a success value `T`. */
@@ -101,6 +115,7 @@ const ERROR_STATUS: Record<BridgeErrorCode, number> = {
   'invalid-project-path': 400,
   'unsupported-feature': 501,
   'queue-timeout': 504,
+  'payload-too-large': 413,
   'bad-request': 400,
   'internal-error': 500,
 };
@@ -121,6 +136,9 @@ export interface McpBridgeDeps {
   userDataDir: string;
   /** Static capabilities snapshot for `GET /v1/capabilities`. */
   getCapabilities: () => BridgeCapabilities;
+  /** The databases open right now, for the discovery file. Call
+   *  `refreshMcpDiscovery` whenever the answer changes. */
+  getDatabases?: () => BridgeDatabases;
   /**
    * Kick off a crawl. Resolves defaults/overrides, arbitrates the crawl
    * lease (reject / queue / takeover), and dispatches the crawler pipeline.
@@ -148,7 +166,8 @@ export interface McpBridgeDeps {
    * Generic action dispatch — `POST /v1/action/<name>` routes here. Split
    * into a membership check and a session-scoped runner so an action's DB
    * reads/writes land on the request's session (a headless agent exports
-   * from ITS project, not the desktop window's).
+   * from ITS project, not the desktop window's). Throws
+   * `BridgeRequestError` when that session no longer exists.
    */
   hasAction: (name: string) => boolean;
   runAction: (
@@ -157,11 +176,11 @@ export interface McpBridgeDeps {
     ctx: BridgeRequestContext,
   ) => Promise<unknown>;
   /** Rich progress snapshot for a session: crawl counts + lease ownership. */
-  getCrawlProgress: (ctx: BridgeRequestContext) => BridgeProgressResult;
+  getCrawlProgress: (ctx: BridgeRequestContext) => BridgeResult<BridgeProgressResult>;
   /** Project path + row count for a session. */
   getProjectInfo: (
     ctx: BridgeRequestContext,
-  ) => { projectPath: string | null; urlsCrawled: number };
+  ) => BridgeResult<{ projectPath: string | null; urlsCrawled: number }>;
   /** Enumerate every live session (primary + windows + headless). */
   listSessions?: () => BridgeSessionInfo[];
   /** Create a headless agent session (scratch / open / attach). */
@@ -184,17 +203,25 @@ export interface McpBridgeDeps {
   log?: (level: 'info' | 'warn' | 'error', msg: string) => void;
 }
 
-interface DiscoveryFile {
-  port: number;
-  token: string;
-  pid: number;
-  version: 2;
-}
-
 const DISCOVERY_FILENAME = 'mcp-bridge.json';
+
+/**
+ * Request body cap. Every caller holds the token, so this only bounds a
+ * mistake; it has to fit a crawl list of 100,000+ URLs. (64 KB, the first
+ * cap, refused lists of about a thousand.)
+ */
+const MAX_BODY_BYTES = 32 * 1024 * 1024;
 
 let server: Server | null = null;
 let discoveryPath: string | null = null;
+/** Rewrites the discovery file; null while the bridge is down. */
+let writeDiscovery: (() => void) | null = null;
+
+/** Republish the discovery file after a database was opened, swapped or
+ *  closed. No-op while the bridge is down. */
+export function refreshMcpDiscovery(): void {
+  writeDiscovery?.();
+}
 
 /**
  * Open the localhost HTTP bridge and write the discovery file. Resolves
@@ -278,20 +305,45 @@ export async function startMcpBridge(
   }
   const port = addr.port;
 
-  // Write the discovery file (port + token + pid). The MCP server
-  // reads this to find us. We `chmod 600` on POSIX so other local
+  // Write the discovery file (port + token + pid + open databases). The MCP
+  // server reads this to find us. We `chmod 600` on POSIX so other local
   // users can't sniff the token — Windows ACLs already restrict
   // the userData directory to the current user.
-  const payload: DiscoveryFile = { port, token, pid: process.pid, version: 2 };
-  try {
-    writeFileSync(discoveryPath, JSON.stringify(payload), { encoding: 'utf8' });
+  const target = discoveryPath;
+  const write = (): void => {
+    const payload: BridgeDiscoveryFile = {
+      port,
+      token,
+      pid: process.pid,
+      version: 2,
+      ...deps.getDatabases?.(),
+    };
+    const text = JSON.stringify(payload);
+    // Rename into place: the MCP server may read it at any moment and must
+    // never see half a file.
+    const part = `${target}.part`;
+    writeFileSync(part, text, { encoding: 'utf8', mode: 0o600 });
     if (process.platform !== 'win32') {
       try {
-        chmodSync(discoveryPath, 0o600);
+        chmodSync(part, 0o600);
       } catch {
         /* best-effort — already restrictive enough on most setups */
       }
     }
+    try {
+      renameSync(part, target);
+    } catch {
+      // Windows refuses while a scanner holds the old file open.
+      writeFileSync(target, text, { encoding: 'utf8', mode: 0o600 });
+      try {
+        unlinkSync(part);
+      } catch {
+        /* overwritten next time */
+      }
+    }
+  };
+  try {
+    write();
   } catch (err) {
     log('error', `mcp-bridge: failed to write discovery file: ${err instanceof Error ? err.message : String(err)}`);
     try {
@@ -304,6 +356,13 @@ export async function startMcpBridge(
     return null;
   }
 
+  writeDiscovery = () => {
+    try {
+      write();
+    } catch (err) {
+      log('warn', `mcp-bridge: could not update the discovery file: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
   log('info', `mcp-bridge listening on 127.0.0.1:${port}`);
   return { port, token };
 }
@@ -313,6 +372,7 @@ export async function startMcpBridge(
  * multiple times. Called on `before-quit`.
  */
 export function stopMcpBridge(): void {
+  writeDiscovery = null;
   if (server) {
     try {
       server.close();
@@ -331,23 +391,29 @@ export function stopMcpBridge(): void {
   discoveryPath = null;
 }
 
+class PayloadTooLargeError extends Error {}
+
 async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
-    // 64 KB cap — config payloads are tiny; this defends against
-    // accidental large bodies.
-    const MAX_BODY = 64 * 1024;
     req.on('data', (chunk: Buffer) => {
       total += chunk.length;
-      if (total > MAX_BODY) {
-        req.destroy();
-        reject(new Error('request body too large'));
-        return;
-      }
-      chunks.push(chunk);
+      // Over the cap, read on and drop it. Answering or hanging up before the
+      // client is done sending reaches it as a broken connection.
+      if (total > MAX_BODY_BYTES) chunks.length = 0;
+      else chunks.push(chunk);
     });
     req.on('end', () => {
+      if (total > MAX_BODY_BYTES) {
+        reject(
+          new PayloadTooLargeError(
+            `The request is larger than ${MAX_BODY_BYTES / 1048576} MB. Split the list, or ` +
+              'select URLs with `category` instead of passing them one by one.',
+          ),
+        );
+        return;
+      }
       const raw = Buffer.concat(chunks).toString('utf8').trim();
       if (raw === '') {
         resolve({});
@@ -372,6 +438,28 @@ function send(res: ServerResponse, status: number, payload: unknown): void {
 /** Send a typed error body with the status mapped from its code. */
 function sendError(res: ServerResponse, body: BridgeErrorBody): void {
   send(res, ERROR_STATUS[body.error] ?? 500, body);
+}
+
+/** The parsed body, or null once the matching error has been sent. */
+async function readBodyOrSendError(
+  req: IncomingMessage,
+  res: ServerResponse,
+): Promise<{ body: unknown } | null> {
+  try {
+    return { body: await readJsonBody(req) };
+  } catch (err) {
+    sendError(res, {
+      error: err instanceof PayloadTooLargeError ? 'payload-too-large' : 'bad-request',
+      message: err instanceof Error ? err.message : 'malformed request body',
+    });
+    return null;
+  }
+}
+
+/** Send a handler's answer: its typed error with the mapped status, or 200. */
+function sendResult<T>(res: ServerResponse, result: BridgeResult<T>): void {
+  if (isBridgeError(result)) sendError(res, result);
+  else send(res, 200, result);
 }
 
 /** Parse the routing headers. Absent session ⇒ `primary`; absent client ⇒
@@ -434,18 +522,21 @@ async function handleRequest(
   // 3) Route — flat switch; the surface is small enough that we don't
   //    need a router library. Every crawl-control route resolves the
   //    calling client + session from headers first (v1 callers → primary).
-  const ctx = readContext(req);
+  const ctx: BridgeRequestContext = {
+    ...readContext(req),
+    clientGone: () => req.socket.destroyed,
+  };
 
   if (method === 'GET' && path === '/v1/capabilities') {
     send(res, 200, deps.getCapabilities());
     return;
   }
   if (method === 'GET' && path === '/v1/crawl/progress') {
-    send(res, 200, deps.getCrawlProgress(ctx));
+    sendResult(res, deps.getCrawlProgress(ctx));
     return;
   }
   if (method === 'GET' && path === '/v1/project') {
-    send(res, 200, deps.getProjectInfo(ctx));
+    sendResult(res, deps.getProjectInfo(ctx));
     return;
   }
   if (method === 'GET' && path === '/v1/session/list') {
@@ -478,39 +569,16 @@ async function handleRequest(
       });
       return;
     }
-    let body: unknown;
-    try {
-      body = await readJsonBody(req);
-    } catch (err) {
-      sendError(res, {
-        error: 'bad-request',
-        message: err instanceof Error ? err.message : 'malformed request body',
-      });
-      return;
-    }
+    const read = await readBodyOrSendError(req, res);
+    if (!read) return;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const result = await dep(body as any, ctx);
-    if (isBridgeError(result)) sendError(res, result);
-    else send(res, 200, result);
+    sendResult(res, await dep(read.body as any, ctx));
     return;
   }
   if (method === 'POST' && path === '/v1/crawl/start') {
-    let body: unknown;
-    try {
-      body = await readJsonBody(req);
-    } catch (err) {
-      sendError(res, {
-        error: 'bad-request',
-        message: err instanceof Error ? err.message : 'malformed request body',
-      });
-      return;
-    }
-    const result = await deps.startCrawl(body as McpStartCrawlInput, ctx);
-    if (isBridgeError(result)) {
-      sendError(res, result);
-      return;
-    }
-    send(res, 200, result);
+    const read = await readBodyOrSendError(req, res);
+    if (!read) return;
+    sendResult(res, await deps.startCrawl(read.body as McpStartCrawlInput, ctx));
     return;
   }
   if (
@@ -522,24 +590,15 @@ async function handleRequest(
   ) {
     // These carry an optional `{ force: true }` to override ownership /
     // unsaved-work guards. Body is tiny and optional.
-    let body: unknown = {};
-    try {
-      body = await readJsonBody(req);
-    } catch (err) {
-      sendError(res, {
-        error: 'bad-request',
-        message: err instanceof Error ? err.message : 'malformed request body',
-      });
-      return;
-    }
-    const force = (body as { force?: unknown }).force === true;
+    const read = await readBodyOrSendError(req, res);
+    if (!read) return;
+    const force = (read.body as { force?: unknown }).force === true;
     let result: BridgeResult<{ ok: true }>;
     if (path === '/v1/crawl/stop') result = deps.stopCrawl(ctx, { force });
     else if (path === '/v1/crawl/pause') result = deps.pauseCrawl(ctx, { force });
     else if (path === '/v1/crawl/resume') result = deps.resumeCrawl(ctx, { force });
     else result = await deps.clearCrawl(ctx, { force });
-    if (isBridgeError(result)) sendError(res, result);
-    else send(res, 200, result);
+    sendResult(res, result);
     return;
   }
   if (method === 'POST' && path.startsWith('/v1/action/')) {
@@ -552,20 +611,16 @@ async function handleRequest(
       });
       return;
     }
-    let body: unknown;
+    const read = await readBodyOrSendError(req, res);
+    if (!read) return;
     try {
-      body = await readJsonBody(req);
-    } catch (err) {
-      sendError(res, {
-        error: 'bad-request',
-        message: err instanceof Error ? err.message : 'malformed request body',
-      });
-      return;
-    }
-    try {
-      const result = await deps.runAction(name, body, ctx);
+      const result = await deps.runAction(name, read.body, ctx);
       send(res, 200, result === undefined ? { ok: true } : result);
     } catch (err) {
+      if (err instanceof BridgeRequestError) {
+        sendError(res, err.body);
+        return;
+      }
       sendError(res, {
         error: 'internal-error',
         message: err instanceof Error ? err.message : 'action failed',

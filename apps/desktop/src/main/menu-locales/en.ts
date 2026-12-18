@@ -357,4 +357,6 @@ export const MENU_EN: MenuLabels = {
   fileExit: "Exit",
   fileQuit: "Quit",
   errNotAProject: "This file is not a FreeCrawl project (unrecognised format). It may be corrupt or a different file type.",
+  errAppDatabaseFile: "FreeCrawl keeps the data of an open project in this file. Choose another name or folder.",
+  errMcpCommandNotFound: "The command \"{command}\" was not found. Install it, or enter its full path.",
 };

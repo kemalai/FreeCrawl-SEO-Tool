@@ -13,6 +13,7 @@ import type {
   AiProvider,
   CrawlConfig,
   CrawlProgress,
+  McpStartCrawlResult,
   SeoProvider,
 } from '@freecrawl/shared-types';
 import { bridgeRequest } from './desktop-bridge.js';
@@ -97,9 +98,12 @@ function resolveUrlId(
   args: Record<string, unknown>,
   db: ProjectDb,
 ): number {
-  if (typeof args.id === 'number') return args.id;
+  if (typeof args.id === 'number') {
+    if (!db.getUrlRowById(args.id)) throw new Error(`URL id ${args.id} not found.`);
+    return args.id;
+  }
   if (typeof args.url === 'string') {
-    const found = db.getUrlIdByUrl(args.url);
+    const found = db.findUrlId(args.url);
     if (found === null) {
       throw new Error(`URL not found in active project: ${args.url}`);
     }
@@ -148,17 +152,33 @@ function clamp(n: unknown, min: number, max: number, fallback: number): number {
   return Math.max(min, Math.min(max, Math.floor(v)));
 }
 
+/** CrawlConfig lists whose entries are objects; the others hold strings. */
+const OBJECT_LISTS: ReadonlySet<string> = new Set<keyof CrawlConfig>([
+  'urlRegexRewrites',
+  'customExtractionRules',
+  'perHostUserAgents',
+  'proxyProfiles',
+]);
+
+/** `start_crawl` echoes the config it ran with; a long list in it would only
+ *  send the caller's own input back. */
+const ECHOED_URLS = 50;
+
 /**
  * One typed property per CrawlConfig field, typed like its default. A
  * client sends real JSON only for declared properties; without these,
  * `set_crawl_config` received `"false"` / `"[...]"` strings.
  */
-const CRAWL_CONFIG_PROPERTIES: Record<string, { type: string }> = Object.fromEntries(
-  Object.entries(DEFAULT_CRAWL_CONFIG).map(([key, value]) => [
-    key,
-    { type: Array.isArray(value) ? 'array' : typeof value },
-  ]),
-);
+const CRAWL_CONFIG_PROPERTIES: Record<string, { type: string; items?: { type: string } }> =
+  Object.fromEntries(
+    Object.entries(DEFAULT_CRAWL_CONFIG).map(([key, value]) => [
+      key,
+      Array.isArray(value)
+        ? // Some clients (OpenAI's, VS Code) refuse an array without `items`.
+          { type: 'array', items: { type: OBJECT_LISTS.has(key) ? 'object' : 'string' } }
+        : { type: typeof value },
+    ]),
+  );
 
 export function buildTools(): Tool[] {
   return [
@@ -228,6 +248,11 @@ export function buildTools(): Tool[] {
         },
       },
       handler: (args, db) => {
+        if (args.category === 'issues:sitemapNotCrawled') {
+          throw new Error(
+            'issues:sitemapNotCrawled counts sitemap entries that were never crawled, so there are no pages to list. Use report_sitemap_orphans.',
+          );
+        }
         const category = resolveUrlCategory(args.category);
         const search = typeof args.search === 'string' ? args.search : undefined;
         const limit = Math.min(
@@ -288,7 +313,7 @@ export function buildTools(): Tool[] {
           },
           url: {
             type: 'string',
-            description: 'Exact URL string (slower path — uses an indexed lookup).',
+            description: 'URL string (slower path — uses an indexed lookup).',
           },
           linkLimit: {
             type: 'integer',
@@ -301,7 +326,7 @@ export function buildTools(): Tool[] {
         if (typeof args.id === 'number') {
           id = args.id;
         } else if (typeof args.url === 'string') {
-          const found = db.getUrlIdByUrl(args.url);
+          const found = db.findUrlId(args.url);
           if (found === null) {
             throw new Error(`URL not found: ${args.url}`);
           }
@@ -359,7 +384,7 @@ export function buildTools(): Tool[] {
           },
           configOverrides: {
             type: 'object',
-            description: 'Optional whitelisted CrawlConfig overrides. Anything not listed here keeps the desktop user\'s saved value.',
+            description: 'Optional settings for this crawl, layered on the saved ones. The common ones are listed here; any other field of `get_crawl_config` works too. An unknown name, a wrong type or an impossible value fails the call and changes nothing. The result becomes the saved configuration, as it does when the user starts a crawl.',
             properties: {
               scope: {
                 type: 'string',
@@ -407,7 +432,7 @@ export function buildTools(): Tool[] {
           args.configOverrides && typeof args.configOverrides === 'object'
             ? (args.configOverrides as Record<string, unknown>)
             : undefined;
-        return bridgeRequest('POST', '/v1/crawl/start', {
+        const res = await bridgeRequest<McpStartCrawlResult>('POST', '/v1/crawl/start', {
           startUrl,
           mode,
           urlList,
@@ -416,6 +441,13 @@ export function buildTools(): Tool[] {
           queueTimeoutMs,
           configOverrides,
         });
+        const sent = res.config.urlList;
+        if (sent.length <= ECHOED_URLS) return res;
+        return {
+          ...res,
+          config: { ...res.config, urlList: sent.slice(0, ECHOED_URLS) },
+          note: `\`config.urlList\` shows the first ${ECHOED_URLS} of the ${sent.length} URLs being crawled.`,
+        };
       },
     },
 
@@ -495,7 +527,7 @@ export function buildTools(): Tool[] {
       requiresDb: false,
       name: 'get_crawl_progress',
       description:
-        'Snapshot of the current crawl progress in the desktop app: discovered / crawled / pending / failed counts, URLs per second, average response time, elapsed time, and running/paused flags. Also returns `crawlId`, `ownerClientId`, and `ownedByCaller` so you can tell whether the running crawl is yours. Returns `progress: null` when no crawl has run this session. Poll this every 1–2 s to watch a crawl live; once `running` flips to false the crawl is done.',
+        'Snapshot of the current crawl progress in the desktop app: discovered / crawled / pending / failed counts, URLs per second, average response time, elapsed time, and running/paused flags. `error` is the last problem the crawl reported: a crawl that ends with nothing crawled says why there (e.g. the start URL did not respond). Also returns `crawlId`, `ownerClientId`, and `ownedByCaller` so you can tell whether the running crawl is yours. Returns `progress: null` when no crawl has run this session. Poll this every 1–2 s to watch a crawl live; once `running` flips to false the crawl is done.',
       inputSchema: { type: 'object', properties: {} },
       handler: async () =>
         bridgeRequest<{ progress: unknown | null }>('GET', '/v1/crawl/progress'),
@@ -951,7 +983,9 @@ export function buildTools(): Tool[] {
       handler: (args, db) => {
         const url = typeof args.url === 'string' ? args.url : '';
         if (!url) throw new Error('url is required');
-        return db.getSpellingMatches(url) ?? { url, matches: [], status: null };
+        const id = db.findUrlId(url);
+        const stored = (id !== null && db.getUrlRowById(id)?.url) || url;
+        return db.getSpellingMatches(stored) ?? { url: stored, matches: [], status: null };
       },
     },
 
@@ -1624,6 +1658,7 @@ export function buildTools(): Tool[] {
           limit: { type: 'integer', minimum: 1, maximum: 2000 },
           minLength: { type: 'integer', minimum: 1, maximum: 20 },
           locale: { type: 'string', enum: ['en', 'tr', 'all'] },
+          includeBody: { type: 'boolean', description: 'Also count the words of the page text.' },
         },
       },
       handler: async (args) =>
@@ -1636,7 +1671,7 @@ export function buildTools(): Tool[] {
       requiresDb: false,
       name: 'respider_urls',
       description:
-        'Bulk re-spider URLs by id — same primitive as the URL multi-select context menu\'s "Re-Spider N URLs". DB rows are marked dirty (`recrawl_pending`); if an active crawl is running, the URLs are also live-requeued. With no active crawl, the marks survive — the next `start_crawl` picks them up. Returns `{marked, requeued, hasActiveCrawl}`.',
+        'Bulk re-spider URLs by id — same primitive as the URL multi-select context menu\'s "Re-Spider N URLs". With a crawl running, the URLs are put back in its queue; otherwise a crawl of exactly these URLs is started, so the rest of the site is not crawled again (poll `get_crawl_progress`). Returns `{marked, requeued, hasActiveCrawl}`.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1656,7 +1691,7 @@ export function buildTools(): Tool[] {
       requiresDb: false,
       name: 'remove_urls',
       description:
-        'Delete URLs from the project by id, plus every dependent row (links / images / headers / cookies / sources / issues). DESTRUCTIVE — no undo. Same primitive as the URL multi-select context menu\'s "Remove N URLs".',
+        'Delete URLs from the project by id, plus every dependent row (links / images / headers / cookies / sources / issues). DESTRUCTIVE — no undo. Same primitive as the URL multi-select context menu\'s "Remove N URLs". Returns how many existed and were removed.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1701,6 +1736,7 @@ export function buildTools(): Tool[] {
         properties: {
           filePath: { type: 'string', description: 'Absolute output path.' },
           internal: { type: 'string', enum: ['all', 'internal', 'external'] },
+          search: { type: 'string', description: 'Substring filter.' },
         },
         required: ['filePath'],
       },
@@ -1768,6 +1804,7 @@ export function buildTools(): Tool[] {
           },
           columns: { type: 'array', items: { type: 'string' } },
           selectedIds: { type: 'array', items: { type: 'integer' } },
+          search: { type: 'string', description: 'Substring filter on URL and title.' },
         },
         required: ['filePath', 'format', 'sections', 'columns'],
       },
@@ -1788,7 +1825,7 @@ export function buildTools(): Tool[] {
       requiresDb: false,
       name: 'set_crawl_config',
       description:
-        'Persist a full CrawlConfig as the saved default — next `start_crawl` without overrides will use these settings. The input is the entire CrawlConfig object (every field the Settings dialog exposes); a field left out resets to its default. Pass `get_crawl_config` first to read the current shape, then send the modified copy back; secret fields left blank keep their stored values. A field of the wrong type rejects the whole call with the field named; out-of-range values are clamped or fail at crawl launch.',
+        'Persist a full CrawlConfig as the saved default — next `start_crawl` without overrides will use these settings. The input is the entire CrawlConfig object (every field the Settings dialog exposes); a field left out resets to its default. Pass `get_crawl_config` first to read the current shape, then send the modified copy back; secret fields left blank keep their stored values. A field of the wrong type, or a value no crawl could run with, rejects the whole call with the field named; other out-of-range values are clamped.',
       inputSchema: {
         type: 'object',
         description: 'Full CrawlConfig object. Pass the result of `get_crawl_config` with your modifications layered on.',
@@ -1884,7 +1921,7 @@ export function buildTools(): Tool[] {
       requiresDb: false,
       name: 'get_crawl_path',
       description:
-        "Crawl Path Report for one page — the shortest discovery path from the crawl root (homepage, depth 0) to the target, following internal links. Answers 'how did the crawler reach this URL'. Pass `urlId` or `url`. `reachedRoot` is false for orphan pages reachable only via sitemap.",
+        "Crawl Path Report for one page — the shortest discovery path from the crawl root (homepage, depth 0) to the target, following internal links. Answers 'how did the crawler reach this URL'. Pass `urlId` or `url`. `reachedRoot` is false for orphan pages reachable only via sitemap. A URL that is not in the project is an error.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -2100,8 +2137,7 @@ export function buildTools(): Tool[] {
     // returns immediately after kicking off the batch; poll
     // get_fetch_progress to watch it and cancel_fetch to stop. Target
     // URLs come from an explicit `urls` list OR a `category` resolved
-    // server-side (preferred for large sets — the bridge caps request
-    // bodies at 64 KB, so a big `urls` array is rejected). ----
+    // server-side. ----
 
     {
       requiresDb: false,
@@ -2114,7 +2150,7 @@ export function buildTools(): Tool[] {
           urls: {
             type: 'array',
             items: { type: 'string' },
-            description: 'Explicit URLs to audit. Wins over `category`. Keep the list small — the bridge caps the request body at 64 KB.',
+            description: 'Explicit URLs to audit. Wins over `category`; an empty list audits nothing.',
           },
           category: {
             type: 'string',
@@ -2152,7 +2188,7 @@ export function buildTools(): Tool[] {
           urls: {
             type: 'array',
             items: { type: 'string' },
-            description: 'Explicit URLs to fetch. Wins over `category`.',
+            description: 'Explicit URLs to fetch. Wins over `category`; an empty list fetches nothing.',
           },
           category: {
             type: 'string',
@@ -2190,7 +2226,7 @@ export function buildTools(): Tool[] {
           urls: {
             type: 'array',
             items: { type: 'string' },
-            description: 'Explicit URLs to check. Wins over `category`.',
+            description: 'Explicit URLs to check. Wins over `category`; an empty list checks nothing.',
           },
           category: {
             type: 'string',
@@ -2235,7 +2271,7 @@ export function buildTools(): Tool[] {
           urls: {
             type: 'array',
             items: { type: 'string' },
-            description: 'Explicit URLs. Wins over `category`. Keep small (64 KB body cap).',
+            description: 'Explicit URLs. Wins over `category`; an empty list runs nothing.',
           },
           category: {
             type: 'string',
@@ -2270,7 +2306,7 @@ export function buildTools(): Tool[] {
           urls: {
             type: 'array',
             items: { type: 'string' },
-            description: 'Explicit URLs. Wins over `category`. Keep small (64 KB body cap).',
+            description: 'Explicit URLs. Wins over `category`; an empty list runs nothing.',
           },
           category: {
             type: 'string',
@@ -2334,7 +2370,7 @@ export function buildTools(): Tool[] {
       requiresDb: false,
       name: 'export_bulk',
       description:
-        'Write one CSV per category/issue family (all URLs, internal HTML, 2xx/3xx/4xx/5xx, every issue filter, redirects/canonicals/hreflang/duplicates/security/AMP, etc.) into a folder — the same dump File → Bulk Export produces. Zero-row categories are skipped. Pass an absolute `outputDir`. Returns `{outputDir, files:[{filePath,label,category,rowsWritten}], errors}`.',
+        'Write one CSV per category/issue family (all URLs, internal HTML, 2xx/3xx/4xx/5xx, every issue filter, redirects/canonicals/hreflang/duplicates/security/AMP, etc.) into a folder — the same dump File → Bulk Export produces. Zero-row categories are skipped. Pass an absolute `outputDir`; it is created if missing. Returns `{outputDir, files:[{filePath,label,category,rowsWritten}], errors}`.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -2350,7 +2386,7 @@ export function buildTools(): Tool[] {
       requiresDb: false,
       name: 'project_save_as',
       description:
-        'Snapshot the desktop\'s active project to a new `.seoproject` file via SQLite VACUUM INTO (atomic, WAL-safe). Unlike the desktop "Save Project As", this does NOT switch the active project — it just writes a copy. Pass an absolute `filePath`. Returns `{filePath, bytesWritten}`.',
+        'Snapshot the desktop\'s active project (or your session\'s) to a new `.seoproject` file via SQLite VACUUM INTO (atomic, WAL-safe). Unlike the desktop "Save Project As", this does NOT switch the active project — it just writes a copy. Pass an absolute `filePath` outside the app data folder; the path `current_project` returns is the live database and is refused. Returns `{filePath, bytesWritten}`.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -2391,13 +2427,17 @@ export function buildTools(): Tool[] {
       requiresDb: false,
       name: 'project_open_encrypted',
       description:
-        'Decrypt a `.seoproject.enc` snapshot to a destination `.seoproject` and make it the desktop\'s ACTIVE project (this DOES switch the UI). Pass absolute `filePath` (source `.enc`), `destPath` (output `.seoproject`), and `password`. Returns `{filePath}` (the opened destination).',
+        'Decrypt a `.seoproject.enc` snapshot to a destination `.seoproject` and make it the desktop\'s ACTIVE project (this DOES switch the UI). Pass absolute `filePath` (source `.enc`), `destPath` (output `.seoproject`), and `password`. Fails with `project-locked` when the desktop window has unsaved work, unless `force: true`. Returns `{filePath}` (the opened destination).',
       inputSchema: {
         type: 'object',
         properties: {
           filePath: { type: 'string', description: 'Absolute source `.seoproject.enc` path.' },
           destPath: { type: 'string', description: 'Absolute output `.seoproject` path for the decrypted project.' },
           password: { type: 'string', description: 'Decryption password.' },
+          force: {
+            type: 'boolean',
+            description: 'Open it even if the desktop window has unsaved work. That work is LOST.',
+          },
         },
         required: ['filePath', 'destPath', 'password'],
       },

@@ -364,4 +364,6 @@ export const MENU_AZ: MenuLabels = {
   fileExit: "Çıxış",
   fileQuit: "Çıx",
   errNotAProject: "Bu fayl FreeCrawl layihəsi deyil (tanınmayan format). Zədələnmiş və ya başqa növ fayl ola bilər.",
+  errAppDatabaseFile: "FreeCrawl açıq layihənin məlumatlarını bu faylda saxlayır. Başqa ad və ya qovluq seçin.",
+  errMcpCommandNotFound: "\"{command}\" əmri tapılmadı. Onu quraşdırın və ya tam yolunu yazın.",
 };

@@ -696,6 +696,7 @@ export class Crawler extends EventEmitter {
    * re-spider updates rows in place, it does not start a new data set.
    */
   private readonly respiderSeeds: string[] | null;
+  private readonly respiderSeedSet: ReadonlySet<string>;
   /** Host callback after a new-site project wipe — see the constructor. */
   private readonly onProjectReset: (() => void) | null;
 
@@ -841,6 +842,7 @@ export class Crawler extends EventEmitter {
   ) {
     super();
     this.respiderSeeds = opts.respiderSeeds ?? null;
+    this.respiderSeedSet = new Set(opts.respiderSeeds ?? []);
     this.resumeOnly = opts.resumeOnly === true;
     this.onProjectReset = opts.onProjectReset ?? null;
     // The watchdog's operation label doubles as the progress phase shown
@@ -1038,6 +1040,21 @@ export class Crawler extends EventEmitter {
     return detectUrlTrap(url, { maxRepeatedSegments: max }) === 'repeated-segment';
   }
 
+  /**
+   * True for a URL the user asked for: the start URL, an entry of a List or
+   * Sitemap crawl, a page picked for Re-Spider. The trap guards stop endless
+   * link-following, which a fixed list cannot cause. Applied to one, they
+   * left pages out of a crawl that reported itself complete: `/product/1965`
+   * reads as a year.
+   */
+  private isRequested(url: string): boolean {
+    return (
+      url === this.config.startUrl ||
+      this.config.mode !== 'spider' ||
+      this.respiderSeedSet.has(url)
+    );
+  }
+
   /** URLs dropped by `isLoopTrap`, reported at the end of the crawl. */
   private loopTrapsDropped = 0;
 
@@ -1106,7 +1123,8 @@ export class Crawler extends EventEmitter {
       this.emit(
         'warn',
         `Crawl trap: ${urls.length} near-identical pages behind one date-navigation URL pattern ` +
-          `(${urls[0]} …) — flagged, and further URLs of that pattern are not followed.`,
+          `(${urls[0]} …) — flagged` +
+          (this.config.mode === 'spider' ? ', and further URLs of that pattern are not followed.' : '.'),
       );
       void this.dbCall<void>('markUrlTrap', [urls, 'calendar']).catch(() => {
         /* best-effort flag — the crawl itself is unaffected */
@@ -3886,12 +3904,12 @@ export class Crawler extends EventEmitter {
     if (this.config.respectRobotsTxt && this.deferUntilRobots(item)) return;
     // Link-loop guard, before robots/filters so a runaway `/a/a/a/...` fan-out
     // costs one cheap string check rather than a robots lookup per hop.
-    // The start URL is exempt - the user asked for it explicitly.
-    if (item.url !== this.config.startUrl && this.isLoopTrap(item.url)) {
+    // What the user asked for explicitly is exempt.
+    if (this.isLoopTrap(item.url) && !this.isRequested(item.url)) {
       this.loopTrapsDropped++;
       return;
     }
-    if (item.url !== this.config.startUrl && this.isCalendarTrapped(item.url)) {
+    if (this.isCalendarTrapped(item.url) && !this.isRequested(item.url)) {
       this.calendarTrapDropped++;
       return;
     }
@@ -4347,7 +4365,7 @@ export class Crawler extends EventEmitter {
   private async fetchAndProcess(item: QueueItem): Promise<void> {
     if (this.stopped) return;
     // Queued before its pattern was recognised as a calendar trap.
-    if (item.url !== this.config.startUrl && this.isCalendarTrapped(item.url)) {
+    if (this.isCalendarTrapped(item.url) && !this.isRequested(item.url)) {
       this.calendarTrapDropped++;
       return;
     }

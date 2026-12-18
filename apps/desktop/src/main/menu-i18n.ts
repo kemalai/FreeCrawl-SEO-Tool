@@ -152,6 +152,10 @@ export interface MenuLabels {
   fileQuit: string;
   /** Open / Compare on a file that is neither a project archive nor a database. */
   errNotAProject: string;
+  /** Save over a file the app itself is working in. */
+  errAppDatabaseFile: string;
+  /** Settings → MCP servers: the command is not on the PATH. `{command}`. */
+  errMcpCommandNotFound: string;
 
   // ── Right-click context menus (URL table) ──
   ctxCopy: string;
