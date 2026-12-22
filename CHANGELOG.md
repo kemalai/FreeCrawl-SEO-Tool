@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.2.0] — 2026-12-22
+
+### Added
+- List and sitemap crawls now send the crawl-finished webhook too, as spider crawls already did.
+- When a crawl-finished webhook does not arrive, the log and the command line now say why.
+
+### Changed
+- Large projects open much faster: with 100K URLs the issue counts are ready in about 3 seconds instead of more than 2 minutes.
+- Projects saved by older versions get the same speed-up when you open them, without a new crawl.
+- Scrolling far down a sorted table is about five times faster on large projects.
+- A crawl that ends with a webhook no longer freezes the window while its results are counted.
+
+### Fixed
+- The filter for near-duplicate pages with conflicting canonicals no longer times out on large projects.
+- The redirect chain filter opens at once on large projects instead of after about 10 seconds.
+- The key in a webhook URL stays out of the log even when the server repeats it in its error message.
+- The documented command for building the MCP server now works on a fresh copy of the source.
+
 ## [1.1.9] — 2026-12-18
 
 ### Changed

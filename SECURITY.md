@@ -13,7 +13,7 @@ upgrading is the recommended remediation path.
 
 | Version | Supported          |
 | ------- | ------------------ |
-| Latest stable (currently `1.1.9`) | Yes |
+| Latest stable (currently `1.2.0`) | Yes |
 | Older releases                    | No  |
 
 Release artifacts are published at:

@@ -19,7 +19,7 @@
 
 <br />
 
-A high-performance website crawler built for serious SEO audits. Targets <kbd>1M+ URLs</kbd> on a single machine, with a dense Screaming Frog-style UI, **200+ SEO issue checks**, an interface in **12 languages** with dark and light themes, and zero native dependencies.
+A high-performance website crawler built for serious SEO audits. Targets <kbd>1M+ URLs</kbd> on a single machine, with a dense Screaming Frog-style UI, **189 SEO issue checks**, an interface in **12 languages** with dark and light themes, and zero native dependencies.
 
 </div>
 
@@ -36,7 +36,7 @@ A high-performance website crawler built for serious SEO audits. Targets <kbd>1M
 
 FreeCrawl crawls your website and checks it for SEO problems. It is a free desktop alternative to Screaming Frog that handles very large sites (**1M+ URLs on one machine**) and streams the results into a fast, dense table while the crawl is still running.
 
-It runs **200+ SEO checks across 34 tabs**: page titles, meta descriptions, headings, duplicate content, broken links, redirects, canonicals, hreflang, structured data, security headers, readability, mobile usability, soft 404s, and more. It can also render JavaScript pages with a real headless browser to capture the final DOM, screenshots, and Core Web Vitals. Any check you do not care about can be switched off per project.
+It runs **189 SEO checks across 34 tabs**: page titles, meta descriptions, headings, duplicate content, broken links, redirects, canonicals, hreflang, structured data, security headers, readability, mobile usability, soft 404s, and more. It can also render JavaScript pages with a real headless browser to capture the final DOM, screenshots, and Core Web Vitals. Any check you do not care about can be switched off per project.
 
 Every link type (images, CSS, JavaScript, media, canonicals, pagination, hreflang, AMP, iframes) has its own **Crawl** and **Store** switch, so you decide exactly what gets fetched and what gets reported. Links that only JavaScript can follow (`onclick` handlers, `javascript:` and `#` hrefs, `href` on non-link elements) are listed as **uncrawlable** instead of being missed silently, and links inside chosen page regions or CSS selectors can be recorded without being followed. Right-click any table selection to copy cells, rows, or columns straight to the clipboard. The Overview sidebar has a search box, and each check's severity can be changed per project.
 
@@ -44,7 +44,7 @@ The crawler is built for real sites, not only clean ones. It recognises the bloc
 
 Pull in real data from **Google Search Console, Analytics 4, PageSpeed Insights, Chrome UX Report, and Yandex Metrica**, check spelling and grammar with **LanguageTool** (with a **bundled offline dictionary** for languages LanguageTool has no rules for, such as Turkish), and run your own **AI prompts** on each page (OpenAI, Claude, or Ollama), with your own model, system prompt and token usage per provider. Open several projects side by side, each in its own window running its own crawl, and manage them from a Projects dialog with search, tags, and starter templates.
 
-**Scheduled crawls** run on their own or on demand with **Run Now**, export automatically, and can **compare every run with the previous one**: pages added or removed, changed status codes, titles, meta descriptions, H1s, canonicals and indexability, and the issue checks whose counts moved. When a crawl finishes, a summary goes to **Slack, Discord, Microsoft Teams** or any webhook URL.
+**Scheduled crawls** run on their own or on demand with **Run Now**, export automatically, and can **compare every run with the previous one**: pages added or removed, changed status codes, titles, meta descriptions, H1s, canonicals and indexability, and the issue checks whose counts moved. When a crawl finishes, whether it followed links, a URL list or a sitemap, a summary goes to **Slack, Discord, Microsoft Teams** or any webhook URL, and the log tells you if it did not arrive.
 
 Export to **Excel, CSV, JSON, XML, Markdown**, an HTML or brandable **PDF report**, sitemaps, a Screaming Frog-compatible **SEO Audit** folder, **Google Sheets**, or **BigQuery**. Save each project as **one compressed file** (or a **password-protected encrypted file**), and export any URL Details sub-table on its own. A built-in **MCP server** (100+ tools) lets AI agents like Claude drive crawls live and read every result. Every action a human can take in the desktop is callable from an agent, and **several agents can run in parallel**, each in its own isolated crawl session.
 
@@ -56,7 +56,7 @@ The interface speaks **12 languages** (English, Turkish, Spanish, French, Portug
 
 ## 📥 Download
 
-Grab the prebuilt app from the [Releases page](https://github.com/kemalai/FreeCrawl-SEO-Tool/releases/latest). Every file name says which platform and CPU it is for, so pick the row that matches your machine (`<version>` stands for the release number, for example `1.0.0`).
+Grab the prebuilt app from the [Releases page](https://github.com/kemalai/FreeCrawl-SEO-Tool/releases/latest). Every file name says which platform and CPU it is for, so pick the row that matches your machine (`<version>` stands for the release number, for example `1.2.0`).
 
 | Your machine | File to download | Notes |
 | :--- | :--- | :--- |
@@ -279,7 +279,7 @@ FreeCrawl ships an **MCP (Model Context Protocol) server** that exposes the acti
 | 🕷 **Crawl control** (desktop must be open) | `start_crawl`, `stop_crawl`, `pause_crawl`, `resume_crawl`, `clear_crawl`, `get_crawl_progress`, `get_desktop_project` |
 | 🧑‍🤝‍🧑 **Agent sessions** (parallel agents) | `session_create`, `session_close`, `session_save`, `session_list`, `session_status` |
 
-`start_crawl` accepts a `startUrl` (or a `urlList` to fetch exactly those URLs in list mode) plus optional overrides for any crawl setting (scope, maxDepth, maxUrls, maxConcurrency, maxRps, crawlDelayMs, requestTimeoutMs, respectRobotsTxt, followRedirects, crawlExternal, userAgent, include/excludePatterns). Anything you don't override keeps the desktop user's saved value. Crawls launched via MCP go through the **same code path** as the UI's Start button, so progress shows up in the desktop app live as the agent drives it. Call `clear_crawl` first when you want a fresh BFS after a completed crawl with the same seed URL (otherwise the crawler treats the re-start as a resume and exits because every URL is already in the DB).
+`start_crawl` accepts a `startUrl` (or a `urlList` to fetch exactly those URLs in list mode) plus optional overrides for any crawl setting (scope, maxDepth, maxUrls, maxConcurrency, maxRps, crawlDelayMs, requestTimeoutMs, respectRobotsTxt, followRedirects, crawlExternal, userAgent, include/excludePatterns). Anything you don't override keeps the desktop user's saved value. Crawls launched via MCP go through the **same code path** as the UI's Start button, so progress shows up in the desktop app live as the agent drives it. Starting again with the same seed URL fetches every known page again and updates the project in place; call `clear_crawl` first only when you want to begin with an empty project.
 
 **Several agents at once.** Multiple MCP clients can drive one running desktop app safely. Crawl control is a *lease*: `start_crawl` returns a `crawlId` you own, a second start against a busy session fails with `crawl-in-progress` (or, with `onBusy: "queue"`, waits its turn, or `"takeover"` to replace it), and `stop`/`pause`/`resume` refuse to touch a crawl owned by another client unless you pass `force: true`. `clear_crawl` won't wipe the desktop window's project when it has unsaved work. For full isolation, call **`session_create`** to get your own headless session inside the same app, with its own database, crawler and worker pool, so each agent crawls its own project without seeing the others; the MCP read tools automatically repoint to it. `session_create({ mode: "open", projectPath })` reopens a saved `.seoproject` to keep working on it (PageSpeed, spelling, exports, re-crawl), and `session_save` / `session_close({ save: true })` persist it, so the data no longer disappears when the session that produced it ends. Sessions are capped and idle ones are auto-closed (saving first if they have a document).
 
@@ -414,9 +414,10 @@ npm --version     # 10+
 | Resource | Size |
 | :--- | :--- |
 | `node_modules` after `npm install` | ~600 MB |
-| Production Electron build | ~150 MB (installers are larger because Chromium for JS rendering is bundled) |
-| Peak RAM, 100K-URL crawl | ~100 MB |
-| 1M-URL crawl | comfortably under 1 GB |
+| Download | 280 to 400 MB, depending on the platform (Chromium for JS rendering is bundled) |
+| RAM with a 100K-URL project open | about 0.9 GB for the whole app, measured on macOS |
+
+> System monitors can show several GB more for a large project. The project file is memory-mapped, and the system takes that memory back whenever something else needs it.
 
 </details>
 
@@ -460,9 +461,9 @@ graph LR
 ## 📈 Status
 
 > [!NOTE]
-> **v1.0.0, the full release.** All 34 analysis tabs, 189 issue checks (each one can be disabled per project), JavaScript rendering (screenshots, LCP candidate, mobile usability), multi-window projects, the link visualiser, every Google integration (Search Console / GA4 / PageSpeed / CrUX) plus Yandex Metrica, bot-protection and soft-404 detection, LanguageTool spelling, AI per-URL prompts, SEO Authority providers, Google Sheets + BigQuery export, HTML and PDF reports, the Screaming Frog-compatible SEO Audit export, scheduled crawls with automatic exports, crawl-to-crawl comparison and Slack / Discord / Teams notifications, encrypted projects, the MCP server with live crawl control, the standalone Log File Analyzer, dark and light themes, and an interface in 12 languages all ship today.
+> **Full release since v1.0.0.** All 34 analysis tabs, 189 issue checks (each one can be disabled per project), JavaScript rendering (screenshots, LCP candidate, mobile usability), multi-window projects, the link visualiser, every Google integration (Search Console / GA4 / PageSpeed / CrUX) plus Yandex Metrica, bot-protection and soft-404 detection, LanguageTool spelling, AI per-URL prompts, SEO Authority providers, Google Sheets + BigQuery export, HTML and PDF reports, the Screaming Frog-compatible SEO Audit export, scheduled crawls with automatic exports, crawl-to-crawl comparison and Slack / Discord / Teams notifications, encrypted projects, the MCP server with live crawl control, the standalone Log File Analyzer, dark and light themes, and an interface in 12 languages all ship today.
 >
-> Cross-platform installers ship for Windows (setup + portable), macOS (Apple Silicon + Intel), and Linux (`.AppImage` / `.deb` / `.rpm`), with Playwright Chromium bundled so JS rendering works on first launch. The canvas-rendered URL table stays smooth on 25K+ row crawls, streams the first row in about 1 s, and long crawls are tuned for Apple Silicon (see [docs](docs/macos-apple-silicon-performance.md)).
+> Cross-platform installers ship for Windows (setup + portable), macOS (Apple Silicon + Intel), and Linux (`.AppImage` / `.deb` / `.rpm`), with Playwright Chromium bundled so JS rendering works on first launch. Large projects open quickly: with 100K URLs the issue counts are ready about 3 seconds after opening (v1.2.0, Windows 11, Core i5-12400F). The canvas-rendered URL table scrolls smoothly at that size, streams the first row in about 1 s, and long crawls are tuned for Apple Silicon (see [docs](docs/macos-apple-silicon-performance.md)).
 >
 > **After 1.0:** updates continue based on user feedback and bug reports. Still on the list: a plugin system, code-signing and notarization, and in-app auto-update.
 
