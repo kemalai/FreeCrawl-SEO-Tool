@@ -1,4 +1,5 @@
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import { isMainThread } from 'node:worker_threads';
 import * as zlib from 'node:zlib';
 import type {
   MobileParityDiff,
@@ -1359,6 +1360,17 @@ export type ProbeWrite =
 const BROKEN_TARGET_SQL = `((t.status_code >= 400 AND t.status_code < 600)
     OR t.indexability = 'non-indexable:no-response')`;
 
+/** Row count below which `optimize()` leaves a table's statistics alone. */
+const ANALYZE_MIN_ROWS = 1000;
+
+/** `analyze()` commits once a transaction has held the write lock this long. */
+const ANALYZE_LOCK_MS = 25;
+
+/** Block this thread. Workers only: on the main thread it would freeze the UI. */
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
 export class ProjectDb {
   /** Parse cache for `getDisabledIssues()` — keyed by the raw meta string. */
   private disabledIssuesRaw: string | null = null;
@@ -1454,8 +1466,10 @@ export class ProjectDb {
       // Projects written before this existed carry no `sqlite_stat1` at
       // all, and a crawl that starts on an empty DB would otherwise plan
       // every query as if the tables were still empty. See `optimize()`
-      // for what that costs.
-      this.optimize();
+      // for what that costs. Only the pragma here, not `optimize()`: this
+      // constructor also runs on the desktop's main thread, and a full
+      // ANALYZE of a large project belongs on a worker.
+      this.pragmaOptimize();
     }
 
     if (readOnly) {
@@ -1835,20 +1849,157 @@ export class ProjectDb {
    * stays in the sub-second range even on much larger projects — far
    * too cheap to trade a plan cliff for.
    *
-   * `PRAGMA optimize` only re-analyses tables whose size has drifted
-   * enough to matter, so most calls do nothing at all. That is what
-   * makes it safe on the crawl's periodic tick, where it matters most:
-   * the tables start empty, and the plans chosen at row zero are
-   * exactly the wrong ones by row 200k.
+   * `PRAGMA optimize` alone is not enough: it re-analyses a table only
+   * once it has grown about tenfold. A crawl's statistics were therefore
+   * up to 10x behind its tables, and plans went wrong inside that gap —
+   * on a 25k-URL project analysed at 7k, Broken Links scanned every link
+   * (973 ms, 14 ms once analysed). So this re-analyses whenever a main
+   * table has doubled or halved. Doubling keeps the total cost of all
+   * passes proportional to the final size, however long the crawl runs,
+   * and most calls on the periodic tick only compare row counts.
    *
    * No-op on read-only connections (writing `sqlite_stat1` needs write
-   * access); the reader pool picks up the writer's statistics on its own
-   * — SQLite re-plans already-prepared statements when they change.
+   * access).
    */
   optimize(): void {
     if (this.readOnly) return;
+    if (this.plannerStatsStale()) this.analyze();
+    else this.pragmaOptimize();
+  }
+
+  private pragmaOptimize(): void {
     try {
       this.db.exec('PRAGMA optimize');
+    } catch {
+      /* statistics are an optimisation, never a correctness input */
+    }
+  }
+
+  /**
+   * True when `urls`, `links` or `image_usages` is at least twice, or at
+   * most half, the size it had when it was last analysed. Reads the row
+   * count every full index records as the first number of its
+   * `sqlite_stat1` entry, from all of them: an `analyze()` that stopped
+   * half-way leaves some indexes current and the rest old. Tables below
+   * `ANALYZE_MIN_ROWS` are fast with any plan and never count as stale.
+   */
+  private plannerStatsStale(): boolean {
+    try {
+      const hasStats =
+        this.db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_stat1'").get() !==
+        undefined;
+      for (const table of ['urls', 'links', 'image_usages']) {
+        const rows = (
+          this.db.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as { c: number }
+        ).c;
+        const analysed = hasStats
+          ? (this.db
+              .prepare(
+                `SELECT COALESCE(MIN(n), 0) AS lo, COALESCE(MAX(n), 0) AS hi
+                   FROM (SELECT COALESCE(CAST(st.stat AS INTEGER), 0) AS n
+                           FROM pragma_index_list(?) il
+                           LEFT JOIN sqlite_stat1 st ON st.idx = il.name
+                          WHERE il.partial = 0)`,
+              )
+              .get(table) as { lo: number; hi: number })
+          : { lo: 0, hi: 0 };
+        if (Math.max(rows, analysed.hi) < ANALYZE_MIN_ROWS) continue;
+        if (rows >= analysed.lo * 2 || rows * 2 <= analysed.hi) return true;
+      }
+    } catch {
+      /* statistics are an optimisation, never a correctness input */
+    }
+    return false;
+  }
+
+  /**
+   * One `ANALYZE` per index, which together write exactly what a plain
+   * `ANALYZE` writes. Partial indexes come first: `plannerStatsStale`
+   * cannot judge them, so they must never be what an interrupted pass
+   * left out.
+   *
+   * `read` scans the same index without analysing it. It selects two
+   * columns because SQLite answers a lone `COUNT(*)` from the smallest
+   * index of the table, whatever `INDEXED BY` says.
+   */
+  private analyzeSteps(): { analyze: string; read: string }[] {
+    const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
+    const tables = this.db
+      .prepare(
+        `SELECT name FROM sqlite_master
+          WHERE type = 'table' AND substr(name, 1, 7) <> 'sqlite_'
+            AND sql NOT LIKE 'CREATE VIRTUAL%'`,
+      )
+      .all() as { name: string }[];
+    const indexes = this.db.prepare(
+      `SELECT il.name AS name, il.partial AS partial, m.sql AS sql
+         FROM pragma_index_list(?) il
+         LEFT JOIN sqlite_master m ON m.type = 'index' AND m.name = il.name
+        ORDER BY il.partial DESC, il.seq`,
+    );
+    return tables.flatMap((t) => {
+      const own = indexes.all(t.name) as { name: string; partial: number; sql: string | null }[];
+      const count = `SELECT COUNT(*), COUNT(*) FROM ${quote(t.name)}`;
+      if (own.length === 0) return [{ analyze: `ANALYZE ${quote(t.name)}`, read: count }];
+      return own.map((ix) => {
+        // A partial index can only be scanned under its own condition.
+        const where = ix.partial ? (/\)\s*(WHERE\s[\s\S]+)$/i.exec(ix.sql ?? '')?.[1] ?? '') : '';
+        return {
+          analyze: `ANALYZE ${quote(ix.name)}`,
+          read: `${count} INDEXED BY ${quote(ix.name)} ${where}`,
+        };
+      });
+    });
+  }
+
+  /**
+   * Full `ANALYZE`, made visible to every open connection.
+   *
+   * SQLite loads `sqlite_stat1` together with the schema and does not look
+   * at it again, so the reader workers kept the statistics of the moment
+   * they connected — at crawl start, those of an empty project. Creating
+   * and dropping a view changes the schema version, which makes the other
+   * connections reload schema and statistics before their next statement.
+   *
+   * A plain `ANALYZE` holds the write lock for the whole scan: 0.5 s at
+   * 100k URLs / 2.4M links, and 4.6 s when the file has to come from disk.
+   * Marking a URL writes on the main thread, so the window froze for that
+   * long. On a worker this therefore
+   *  - reads every index before it takes the lock, so that no disk read
+   *    happens under it (one links index: 3-6 s cold, 0.15 s once read);
+   *  - goes index by index and stays off the lock after each transaction
+   *    for as long as it held it. SQLite makes a waiting connection retry
+   *    at growing intervals, never longer than it has already waited, so
+   *    that gap is always long enough to let it in.
+   */
+  analyze(): void {
+    if (this.readOnly) return;
+    try {
+      const steps = this.analyzeSteps();
+      const shareLock = !isMainThread && this.txDepth === 0;
+      if (shareLock) {
+        try {
+          for (const step of steps) this.db.prepare(step.read).get();
+        } catch {
+          /* only costs a longer lock below */
+        }
+      }
+      for (let i = 0; i < steps.length; ) {
+        const heldMs = this.runInTransaction(() => {
+          const started = performance.now();
+          do {
+            this.db.exec(steps[i++]!.analyze);
+          } while (i < steps.length && performance.now() - started < ANALYZE_LOCK_MS);
+          if (i >= steps.length) {
+            this.db.exec(
+              `CREATE VIEW fc_stats_reload AS SELECT 1;
+               DROP VIEW fc_stats_reload;`,
+            );
+          }
+          return performance.now() - started;
+        });
+        if (shareLock && i < steps.length) sleepSync(heldMs + 5);
+      }
     } catch {
       /* statistics are an optimisation, never a correctness input */
     }
@@ -4221,8 +4372,11 @@ export class ProjectDb {
   recomputeBudgetViolations(
     budget: PerformanceBudgetConfig,
   ): { evaluated: number; overBudget: number } {
+    // Only rows that hold a verdict: without the last condition this
+    // rewrote every HTML row after every crawl, budget on or off.
     const wipe = this.db.prepare(
-      "UPDATE urls SET budget_status = NULL WHERE is_external = 0 AND content_kind = 'html'",
+      `UPDATE urls SET budget_status = NULL
+        WHERE is_external = 0 AND content_kind = 'html' AND budget_status IS NOT NULL`,
     );
     if (!budget.enabled) {
       this.db.exec('BEGIN');
@@ -4401,7 +4555,7 @@ export class ProjectDb {
       .prepare(
         `SELECT id, url, status_code, indexability, title, word_count, inlinks, simhash, minhash
            FROM urls
-          WHERE cluster_id = ? AND id != ?
+          WHERE cluster_id = ? AND cluster_id > 0 AND id != ?
           ORDER BY url ASC`,
       )
       .all(self.cluster_id, urlId) as Array<{
@@ -6993,9 +7147,16 @@ export class ProjectDb {
 
     // Tie-break on id so pagination is deterministic for equal sort values.
     const tieBreak = sortCol === 'id' ? '' : `, id ${sortDir}`;
+    const orderSql = `ORDER BY ${sortCol} ${sortDir}${tieBreak}`;
+    // Pick the page's ids first, then read only those rows. Sorting
+    // `SELECT *` pushes all ~200 columns of every row up to the offset
+    // through the sorter: scrolled near the end of a sorted 64k-row table,
+    // each 500-row chunk took 0.9 s that way and takes 0.12 s this way.
     const rowsDb = this.db
       .prepare(
-        `SELECT * FROM urls ${whereSql} ORDER BY ${sortCol} ${sortDir}${tieBreak} LIMIT ? OFFSET ?`,
+        `SELECT * FROM urls
+          WHERE id IN (SELECT id FROM urls ${whereSql} ${orderSql} LIMIT ? OFFSET ?)
+          ${orderSql}`,
       )
       .all(...args, limit, offset) as unknown as UrlRowDb[];
 
@@ -7533,7 +7694,7 @@ export class ProjectDb {
       soft404: countWhere(`${html} AND status_code BETWEEN 200 AND 299 AND soft_404 > 0`),
       redirectChain: countWhere(
         `is_external = 0 AND redirect_chain_length >= 2
-         AND NOT EXISTS (SELECT 1 FROM urls p WHERE p.redirect_target = urls.url)`,
+         AND url NOT IN (SELECT p.redirect_target FROM urls p WHERE p.redirect_target IS NOT NULL)`,
       ),
       blockedByRobots: countWhere(
         `is_external = 0 AND indexability = 'non-indexable:robots-blocked' AND inlinks > 0`,
@@ -7555,7 +7716,7 @@ export class ProjectDb {
          AND canonical IS NOT NULL AND canonical != ''
          AND EXISTS (
            SELECT 1 FROM urls u2
-           WHERE u2.cluster_id = urls.cluster_id
+           WHERE u2.cluster_id = urls.cluster_id AND u2.cluster_id > 0
              AND u2.is_external = 0 AND u2.content_kind = 'html'
              AND u2.canonical IS NOT NULL AND u2.canonical != ''
              AND COALESCE(NULLIF(u2.canonical_resolved, ''), u2.canonical)
@@ -12198,12 +12359,16 @@ export function categoryWhereClause(
       // page); this is cross-page within a near-duplicate cluster.
       // Excludes singletons (cluster_id = 0) and pages without a
       // declared canonical (those are caught by `issues:canonical-missing`).
+      // `u2.cluster_id > 0` looks redundant and is not: idx_urls_cluster_id
+      // is partial on exactly that condition, and without it SQLite walks
+      // every internal URL once per clustered page (138 s at 100K URLs,
+      // 24 ms with it).
       return `is_external = 0 AND content_kind = 'html'
               AND cluster_id > 0 AND cluster_size > 1
               AND canonical IS NOT NULL AND canonical != ''
               AND EXISTS (
                 SELECT 1 FROM urls u2
-                WHERE u2.cluster_id = urls.cluster_id
+                WHERE u2.cluster_id = urls.cluster_id AND u2.cluster_id > 0
                   AND u2.is_external = 0 AND u2.content_kind = 'html'
                   AND u2.canonical IS NOT NULL AND u2.canonical != ''
                   AND COALESCE(NULLIF(u2.canonical_resolved, ''), u2.canonical)
@@ -12434,10 +12599,12 @@ export function categoryWhereClause(
     case 'issues:redirect-chain':
       // Two or more redirects before the final URL, reported once at the
       // first URL of the chain (a URL some redirect points at is a middle
-      // hop, not a start).
+      // hop, not a start). `NOT IN` collects the targets once; the same test
+      // as a correlated NOT EXISTS scanned the whole table per chain, as
+      // `redirect_target` has no index.
       return `is_external = 0
               AND redirect_chain_length >= 2
-              AND NOT EXISTS (SELECT 1 FROM urls p WHERE p.redirect_target = urls.url)`;
+              AND url NOT IN (SELECT p.redirect_target FROM urls p WHERE p.redirect_target IS NOT NULL)`;
     case 'issues:blocked-by-robots':
       // Internal URLs the site links to but robots.txt forbids crawling —
       // the links spend equity on pages search engines can't fetch.

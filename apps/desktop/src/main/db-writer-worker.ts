@@ -137,6 +137,8 @@ const ALLOWED_METHODS = new Set<string>([
   'clearQueueCheckpoint',
   'walCheckpoint',
   'optimize',
+  'analyze',
+  'recomputeBudgetViolations',
   'markUrlForRecrawl',
   'markUrlsForRecrawl',
   'deleteUrl',

@@ -491,6 +491,11 @@ async function runCrawl(
     if (crawlError === null) crawlError = String(msg);
     process.stderr.write(`\n[error] ${msg}\n`);
   });
+  // A notification that never arrived must not look like a quiet success.
+  // The crawl itself is fine, so the exit code stays as it is.
+  crawler.on('webhook', (r) => {
+    if (!r.ok) process.stderr.write(`\n[warning] ${r.message}\n`);
+  });
 
   // ---- remote control + crawl state file ----------------------------
   const startedAt = new Date().toISOString();

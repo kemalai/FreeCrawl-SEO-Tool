@@ -327,6 +327,7 @@ import {
   postWebhookMessage,
   resolveWebhookFormat,
   buildScheduledCrawlNotice,
+  type WebhookCounts,
   redactUrlSecrets,
   ensureHeapHeadroom,
   compareCrawls,
@@ -2309,9 +2310,15 @@ function overviewCountsFor(sess: ProjectSession): Promise<OverviewCounts> {
   }
   if (sess.overviewInFlight) return sess.overviewInFlight;
   const startSig = sig;
-  const run = callReaderOrFallback<OverviewCounts>('getOverviewCounts', [], () =>
-    db.getOverviewCountsAsync(),
-  )
+  // `callReaderOrFallback` picks the pool of the session in context, and
+  // callers without one (scheduler, crawler callbacks) would get the primary
+  // window's: read the project that was asked for.
+  const run = sessionStore
+    .run(sess, () =>
+      callReaderOrFallback<OverviewCounts>('getOverviewCounts', [], () =>
+        db.getOverviewCountsAsync(),
+      ),
+    )
     .then((value) => {
       // Keyed by the signature read BEFORE the scan: a commit that lands
       // mid-scan changes the signature the next poll reads, so that poll
@@ -2338,6 +2345,26 @@ async function reportCountsFor(sess: ProjectSession): Promise<OverviewCounts> {
   } catch {
     return sess.getDb().getOverviewCounts();
   }
+}
+
+/**
+ * What both webhooks report (crawl finished, scheduled crawl finished),
+ * read off the main thread. An overview read already under way may have
+ * started before the crawl's last passes were written. The sidebar corrects
+ * that on its next poll; a webhook is sent once, so it waits for that read
+ * and asks again, which costs nothing when the data has not changed.
+ */
+async function webhookCountsFor(sess: ProjectSession): Promise<WebhookCounts> {
+  const db = sess.getDb();
+  await sess.overviewInFlight?.catch(() => undefined);
+  const [summary, counts] = await Promise.all([
+    sessionStore.run(sess, () =>
+      callReaderOrFallback<CrawlSummary>('getSummary', [], () => db.getSummary()),
+    ),
+    reportCountsFor(sess),
+  ]);
+  if (sess.db !== db) throw new Error('another project was opened meanwhile');
+  return { summary, issues: counts.issues };
 }
 
 /**
@@ -2374,6 +2401,25 @@ async function htmlReportDataFor(
 /** Affected pages listed per issue in the PDF report — a printable
  *  summary; the HTML report lists more and the Issues export all. */
 const PDF_MAX_URLS_PER_ISSUE = 25;
+
+/**
+ * Bring a just-opened project's query-planner statistics up to date in the
+ * background. Projects saved by v1.1.9 or older carry statistics up to ten
+ * times smaller than their tables, which made some lists scan every link
+ * (see `ProjectDb.optimize`). A no-op when they are current. Maintenance
+ * worker only: without workers the refresh is not worth blocking the main
+ * thread for.
+ */
+function refreshPlannerStatsOffThread(s: ProjectSession): void {
+  if (!s.maintenancePool.isReady()) return;
+  void s.maintenancePool.call<void>('optimize', []).catch((err: unknown) => {
+    logger.log(
+      'warn',
+      'main',
+      `planner statistics refresh failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  });
+}
 
 /**
  * Rebuild `urls_issues` in the background when it was last written by an
@@ -3006,6 +3052,9 @@ async function openProjectInSession(s: ProjectSession, documentPath: string): Pr
   // A project saved by an older build carries a `urls_issues` table that
   // predates some of the counters now reading it. Rebuild it off-thread
   // so those sidebar rows show numbers, not 0, before the next crawl.
+  // Statistics first: both run on the maintenance worker, in order, and the
+  // rebuild is the kind of query that needs them.
+  refreshPlannerStatsOffThread(s);
   scheduleIssueMaterialisationIfStale(s);
   // Recents and the title track the document the user knows about, not
   // the working copy backing it. A headless (MCP agent) open is invisible
@@ -8202,6 +8251,10 @@ function registerIpc(): void {
       if (sess.activeCrawler !== crawler) return;
       logger.log('info', 'crawler', msg, undefined, sess.logTag);
     });
+    // No active-crawler check: this arrives after `done` has cleared it.
+    crawler.on('webhook', (r: { ok: boolean; message: string }) => {
+      logger.log(r.ok ? 'info' : 'warn', 'crawler', r.message, undefined, sess.logTag);
+    });
     crawler.on('debug', (msg: string) => {
       if (sess.activeCrawler !== crawler) return;
       logger.log('debug', 'crawler', msg, undefined, sess.logTag);
@@ -8350,8 +8403,15 @@ function registerIpc(): void {
       if (!url) {
         logger.log('warn', 'main', 'Scheduled webhook skipped: no webhook URL in Settings → Webhook', undefined, sess.logTag);
       } else {
-        const summary = db.getSummary();
-        const issues = db.getOverviewCounts().issues;
+        let counts: WebhookCounts;
+        try {
+          counts = await webhookCountsFor(sess);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          logger.log('warn', 'main', `Scheduled webhook skipped: the crawl's results could not be read (${msg})`, undefined, sess.logTag);
+          return;
+        }
+        const { summary, issues } = counts;
         // Raw document for Zapier / n8n / own endpoints; Slack, Discord
         // and Teams get a readable message built from the same facts.
         const r = await postWebhookMessage(
@@ -8758,6 +8818,7 @@ function registerIpc(): void {
       recomputeIssues: (defs) => recomputeIssuesViaPool(sess, defs),
       runDbPass: (method) => runDbPassViaPool(sess, method),
       dbCall: (method, args) => dbCallViaPool(sess, method, args),
+      readWebhookCounts: () => webhookCountsFor(sess),
       renderUrl: renderHook,
       respiderSeeds: opts.respiderSeeds,
       onProjectReset: () => {
@@ -11286,6 +11347,7 @@ ${L.dlgConfirmClearMarks.replace('{n}', annotated.toLocaleString())}`
         recomputeIssues: (defs) => recomputeIssuesViaPool(sess, defs),
         runDbPass: (method) => runDbPassViaPool(sess, method),
         dbCall: (method, args) => dbCallViaPool(sess, method, args),
+        readWebhookCounts: () => webhookCountsFor(sess),
         // Continue the interrupted crawl only. Without this the same
         // start URL would read as "Start pressed again" and re-fetch the
         // pages that already completed before the crash.

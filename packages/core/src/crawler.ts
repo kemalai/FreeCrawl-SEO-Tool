@@ -73,6 +73,7 @@ import { discoverSitemapUrls, fetchSitemaps, resolveSitemapUrls, type SitemapEnt
 import { runJsonExtractionRules } from './extraction.js';
 import { SessionCookieJar } from './cookie-jar.js';
 import { runBrowserLogin } from './browser-login.js';
+import type { WebhookCounts, WebhookPayload } from './webhook.js';
 import {
   BLOCK_PAGE_SCAN_BYTES,
   detectBlockPage,
@@ -101,6 +102,13 @@ export interface CrawlerEvents {
   warn: (message: string) => void;
   info: (message: string) => void;
   debug: (message: string) => void;
+  /**
+   * Outcome of the crawl-finished webhook. It usually arrives after `done`,
+   * when hosts have already let go of the crawler, so it is not an `info`
+   * line: the desktop drops those from a crawl that is no longer active, and
+   * a webhook that failed did so without a trace.
+   */
+  webhook: (result: { ok: boolean; message: string }) => void;
 }
 
 interface QueueItem {
@@ -541,9 +549,8 @@ export class Crawler extends EventEmitter {
       void this.flushQueueCheckpoint();
       // Piggyback the planner-statistics refresh on the same tick. A
       // crawl starts with empty tables, so any plan chosen at row zero
-      // assumes tables that never grow; `PRAGMA optimize` re-analyses
-      // only what has actually drifted, so this is a no-op most ticks
-      // and tens of milliseconds when it isn't.
+      // assumes tables that never grow; `optimize` re-analyses only when
+      // a main table has doubled, so most ticks just compare row counts.
       void this.dbCall<void>('optimize', []).catch(() => {
         /* statistics are an optimisation, never a correctness input */
       });
@@ -691,6 +698,13 @@ export class Crawler extends EventEmitter {
   private readonly dbCall: <T>(method: string, args: unknown[]) => Promise<T>;
 
   /**
+   * Reads what the crawl-finished webhook reports. The issue counters take
+   * about two seconds on a 100k-URL project, so the desktop reads them on
+   * its reader worker; the default reads inline, for the CLI and tests.
+   */
+  private readonly readWebhookCounts: () => Promise<WebhookCounts>;
+
+  /**
    * Explicit re-fetch list for a targeted Re-Spider run, or null for a
    * normal crawl. Non-null also implies "never wipe the project" — a
    * re-spider updates rows in place, it does not start a new data set.
@@ -763,6 +777,7 @@ export class Crawler extends EventEmitter {
       ) => Promise<void>;
       runDbPass?: (methodName: string) => Promise<void>;
       dbCall?: <T>(method: string, args: unknown[]) => Promise<T>;
+      readWebhookCounts?: () => Promise<WebhookCounts>;
       /**
        * Optional Playwright-based renderer. When `config.renderingMode ===
        * 'js'`, the crawler invokes this hook after the HTTP fetch and
@@ -877,6 +892,12 @@ export class Crawler extends EventEmitter {
         }
         return Promise.resolve((fn as (...a: unknown[]) => T).apply(this.db, args));
       });
+    this.readWebhookCounts =
+      opts.readWebhookCounts ??
+      (async () => ({
+        summary: this.db.getSummary(),
+        issues: this.db.getOverviewCounts().issues,
+      }));
     this.renderUrlHook = opts.renderUrl;
     // Wave 9 — Resolve the active proxy. If a named profile is selected
     // and present in `proxyProfiles`, its URL wins over the legacy
@@ -1537,6 +1558,7 @@ export class Crawler extends EventEmitter {
     this.finishing = true;
     this.emitProgressFinal();
     await this.runPostCrawlPasses();
+    const webhook = await this.buildWebhookPayload();
     this.running = false;
     this.finishing = false;
     // Say what the loop guard dropped. Silently shrinking a crawl is exactly
@@ -1578,7 +1600,7 @@ export class Crawler extends EventEmitter {
     // zombie crawler's done-event clobbers the new crawl's UI state.
     if (!this.stopped) {
       this.emit('done', this.db.getSummary());
-      this.fireWebhook();
+      if (webhook) this.fireWebhook(webhook);
     }
   }
 
@@ -1599,12 +1621,7 @@ export class Crawler extends EventEmitter {
     // plans SQLite would pick from stale (or absent) stats are the ones
     // that turn a sub-second pass into a multi-minute one.
     await yieldToEventLoop();
-    this.setOp('post-crawl:optimize');
-    try {
-      await this.dbCall<void>('optimize', []);
-    } catch {
-      /* statistics are an optimisation, never a correctness input */
-    }
+    await this.refreshPlannerStats();
     if (this.config.analyseInlinks) {
       await yieldToEventLoop();
       this.emit('info', 'Recomputing inlinks…');
@@ -1702,7 +1719,7 @@ export class Crawler extends EventEmitter {
     await this.runSoft404Probe();
     await yieldToEventLoop();
     this.setOp('post-crawl:performance-budget');
-    this.runBudgetPass();
+    await this.runBudgetPass();
     if (this.config.analyseIssues) {
       await yieldToEventLoop();
       this.emit('info', 'Materialising issue counters…');
@@ -1718,6 +1735,11 @@ export class Crawler extends EventEmitter {
       // running inline via `db.recomputeUrlsIssuesYielding`.
       await this.recomputeIssues(EXPENSIVE_ISSUE_DEFINITIONS);
     }
+    // Once more for the project as it will be browsed and saved: the
+    // passes above filled whole columns (clusters, chains, inlinks) that
+    // the first refresh saw empty.
+    await yieldToEventLoop();
+    await this.refreshPlannerStats();
     // Fold the WAL back into the main DB file now that the write burst
     // is over. wal_autocheckpoint bounds WAL growth *during* the crawl;
     // this TRUNCATE pass reclaims the file afterwards so the project
@@ -1734,54 +1756,84 @@ export class Crawler extends EventEmitter {
     }
   }
 
+  /** Full re-analysis of the query planner's statistics, on the DB worker. */
+  private async refreshPlannerStats(): Promise<void> {
+    this.setOp('post-crawl:optimize');
+    try {
+      await this.dbCall<void>('analyze', []);
+    } catch {
+      /* statistics are an optimisation, never a correctness input */
+    }
+  }
+
+  /**
+   * Body of the crawl-finished webhook, or null when none is configured or
+   * the crawl was stopped. Read BEFORE `done` is announced: from then on the
+   * user may open another project or press Clear, and a read that takes
+   * seconds on a worker would report that project's numbers, or none.
+   */
+  private async buildWebhookPayload(
+    startUrl = this.config.startUrl,
+  ): Promise<WebhookPayload | null> {
+    if (this.stopped || !this.config.webhookUrl?.trim()) return null;
+    const finishedAt = new Date().toISOString();
+    const durationMs = Date.now() - this.startedAt;
+    this.setOp('post-crawl:webhook-counts');
+    try {
+      const { summary, issues } = await this.readWebhookCounts();
+      return { finishedAt, startUrl, durationMs, summary, issues };
+    } catch (err) {
+      this.emit('webhook', {
+        ok: false,
+        message: `Webhook skipped: the crawl's results could not be read (${err instanceof Error ? err.message : String(err)})`,
+      });
+      return null;
+    }
+  }
+
   /**
    * Fire-and-forget webhook poster. Configured via `webhookUrl`; empty
-   * string disables. Failures are surfaced via `info` event — never
+   * string disables. Failures are surfaced via the `webhook` event — never
    * thrown — so a 500 from a misconfigured Slack hook can't break the
    * crawl teardown.
    */
-  private fireWebhook(): void {
+  private fireWebhook(payload: WebhookPayload): void {
     const url = this.config.webhookUrl?.trim();
     if (!url) return;
-    const summary = this.db.getSummary();
-    const issues = this.db.getOverviewCounts().issues;
-    const payload = {
-      finishedAt: new Date().toISOString(),
-      startUrl: this.config.startUrl,
-      durationMs: Date.now() - this.startedAt,
-      summary,
-      issues,
-    };
-    // Lazy import to avoid pulling fetch-via-undici at module load on
-    // CLI-only paths that never enable the webhook. Kept as a promise so a
-    // host that exits right after the crawl can wait for the POST.
-    this.webhookDelivery = Promise.all([import('./webhook.js'), import('./webhook-format.js')]).then(
-      ([{ postWebhookMessage }, { buildCrawlCompleteNotice }]) =>
-      postWebhookMessage(
+    this.webhookDelivery = this.deliverWebhook(url, payload).catch(() => {
+      /* best-effort: a throwing listener must not reject the waiter */
+    });
+  }
+
+  private async deliverWebhook(url: string, payload: WebhookPayload): Promise<void> {
+    let ok = false;
+    let message: string;
+    try {
+      // Lazy import to avoid pulling fetch-via-undici at module load on
+      // CLI-only paths that never enable the webhook.
+      const [{ postWebhookMessage }, { buildCrawlCompleteNotice }] = await Promise.all([
+        import('./webhook.js'),
+        import('./webhook-format.js'),
+      ]);
+      const res = await postWebhookMessage(
         url,
         this.config.webhookFormat,
-        payload,
+        { ...payload },
         buildCrawlCompleteNotice(payload),
-      ).then((res) => {
-        if (res.ok) {
-          // Origin only. A Slack / Discord / Zapier incoming-webhook URL is
-          // bearer-equivalent — anyone holding it can post as the user — and
-          // this line lands in the on-disk log, the very file users are told
-          // to send to support.
-          this.emit(
-            'info',
-            `Webhook (${res.format}) posted to ${redactUrlSecrets(url)} (${res.status} in ${res.durationMs} ms)`,
-          );
-        } else {
-          this.emit(
-            'info',
-            `Webhook (${res.format}) failed: ${res.status ?? 'no response'} — ${res.detail.slice(0, 120)}`,
-          );
-        }
-      }),
-    ).catch(() => {
-      /* best-effort: a failed module load must not reject the waiter */
-    });
+      );
+      ok = res.ok;
+      // Origin only. A Slack / Discord / Zapier incoming-webhook URL is
+      // bearer-equivalent — anyone holding it can post as the user — and
+      // this line lands in the on-disk log, the very file users are told
+      // to send to support.
+      message = res.ok
+        ? `Webhook (${res.format}) posted to ${redactUrlSecrets(url)} (${res.status} in ${res.durationMs} ms)`
+        : `Webhook (${res.format}) to ${redactUrlSecrets(url)} failed: ${res.status ?? 'no response'} — ` +
+          res.detail.replace(/\s+/g, ' ').trim().slice(0, 200);
+    } catch (err) {
+      message = `Webhook failed: ${err instanceof Error ? err.message : String(err)}`;
+    }
+    this.emit('webhook', { ok, message });
   }
 
   /**
@@ -2498,17 +2550,20 @@ export class Crawler extends EventEmitter {
   /**
    * V2 Faz 15 — performance budget pass. Stamps each internal 200 HTML
    * page with a bitmask of which configured ceilings it exceeded
-   * (response time / transfer size / LCP / CLS). Pure SQL on the DB, so
-   * it runs synchronously; when the budget is disabled the column is
-   * wiped to NULL. No-ops when unsupported (older DB without the method).
+   * (response time / transfer size / LCP / CLS). Pure SQL over every HTML
+   * row, so it goes through the host's DB hook (the writer worker on
+   * desktop) like the other passes; when the budget is disabled the column
+   * is wiped to NULL.
    */
-  private runBudgetPass(): void {
+  private async runBudgetPass(): Promise<void> {
     if (this.stopped) return;
     const budget = this.config.performanceBudget;
     if (!budget) return;
-    if (typeof this.db.recomputeBudgetViolations !== 'function') return;
     try {
-      const result = this.db.recomputeBudgetViolations(budget);
+      const result = await this.dbCall<{ evaluated: number; overBudget: number }>(
+        'recomputeBudgetViolations',
+        [budget],
+      );
       if (budget.enabled && result.evaluated > 0) {
         this.emit(
           'info',
@@ -2797,6 +2852,10 @@ export class Crawler extends EventEmitter {
     }
     if (afterReset) await afterReset();
 
+    // What the webhook names as the crawled address: the sitemap the user
+    // entered, or a list's first URL (its start URL field is not in use).
+    const reportedUrl = this.config.mode === 'sitemap' ? this.config.startUrl.trim() : urls[0]!;
+
     // Force exact-url scope so anything fetched in fetchAndProcess never
     // re-enqueues its outlinks, and bake the first URL into startUrl so
     // progress events have a sensible label.
@@ -2852,6 +2911,7 @@ export class Crawler extends EventEmitter {
     this.finishing = true;
     this.emitProgressFinal();
     await this.runPostCrawlPasses();
+    const webhook = await this.buildWebhookPayload(reportedUrl);
     this.running = false;
     this.stopMemoryMonitor();
     this.discoveredAtEnd = this.seen.size;
@@ -2869,6 +2929,7 @@ export class Crawler extends EventEmitter {
         /* checkpoint table may not yet exist on very old DBs — ignore */
       }
       this.emit('done', this.db.getSummary());
+      if (webhook) this.fireWebhook(webhook);
     }
   }
 

@@ -9,6 +9,7 @@
  * teardown. Webhook delivery is best-effort by definition.
  */
 import { fetch } from 'undici';
+import { formatFetchError } from './http-client.js';
 import type { CrawlSummary, OverviewCounts, WebhookFormat } from '@freecrawl/shared-types';
 import {
   renderWebhookBody,
@@ -30,12 +31,16 @@ export interface WebhookPayload {
   issues: OverviewCounts['issues'];
 }
 
+/** The part of the payload that is read from the project database. */
+export type WebhookCounts = Pick<WebhookPayload, 'summary' | 'issues'>;
+
 export interface WebhookResult {
   /** True iff the POST returned a 2xx response. */
   ok: boolean;
   /** HTTP status when reachable, else null. */
   status: number | null;
-  /** First 500 chars of the response body or error message. */
+  /** First 500 chars of the response body or error message, without the
+   *  secret parts of the webhook URL (see `withoutUrlSecrets`). */
   detail: string;
   /** Wall-clock latency of the POST. */
   durationMs: number;
@@ -72,6 +77,28 @@ export async function postWebhookMessage(
   return { ...res, format: resolved };
 }
 
+/**
+ * Take the webhook URL's secrets out of a server's answer. `detail` ends up
+ * in the on-disk log, and error pages like to repeat the requested path
+ * ("Cannot POST /services/T00/B00/XXXX"), which for an incoming webhook is
+ * the password itself. Covers the whole URL, its path, and any part of the
+ * path or query that looks like a token rather than a word.
+ */
+function withoutUrlSecrets(text: string, url: string): string {
+  const secrets = new Set<string>([url]);
+  try {
+    const u = new URL(url);
+    const parts = [...u.pathname.split('/'), ...u.searchParams.values(), u.username, u.password];
+    for (const p of [u.href, u.pathname + u.search, u.pathname]) if (p.length > 1) secrets.add(p);
+    for (const p of parts) if (p.length >= 16 || (p.length >= 8 && /\d/.test(p))) secrets.add(p);
+  } catch {
+    /* not a URL: only its literal text can be repeated */
+  }
+  return [...secrets]
+    .sort((a, b) => b.length - a.length)
+    .reduce((out, secret) => out.replaceAll(secret, '…'), text);
+}
+
 export async function postCrawlCompleteWebhook(
   url: string,
   payload: WebhookPayload,
@@ -94,14 +121,16 @@ export async function postCrawlCompleteWebhook(
     return {
       ok: res.ok,
       status: res.status,
-      detail: text.slice(0, 500),
+      detail: withoutUrlSecrets(text, url).slice(0, 500),
       durationMs: Date.now() - start,
     };
   } catch (err) {
     return {
       ok: false,
       status: null,
-      detail: err instanceof Error ? err.message : String(err),
+      detail: controller.signal.aborted
+        ? `no answer within ${Math.round(timeoutMs / 1000)} s`
+        : withoutUrlSecrets(formatFetchError(err), url).slice(0, 500),
       durationMs: Date.now() - start,
     };
   } finally {

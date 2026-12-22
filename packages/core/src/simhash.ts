@@ -19,28 +19,40 @@
  * Cost: ~5–10 ms on a 1 MB page (htmlparser2 already gave us trimmed text).
  * The body text itself is NOT stored in the database — only the hash.
  *
- * We deliberately use BigInt for the 64-bit math instead of pairs of 32-bit
- * numbers because Node's BigInt is fast enough at this scale (millions of
- * shingles per crawl total) and the code stays trivially correct.
+ * The 64-bit math runs on pairs of 32-bit numbers. BigInt allocates on every
+ * step, which made this the most expensive part of parsing an ordinary page;
+ * the pairs are about three times faster. The hashes are stored in project
+ * files and compared across crawls, so they must stay bit-for-bit what the
+ * BigInt version produced (tests/perf-audit-fixes.test.ts holds a reference).
  */
 import { computeMinHash } from '@freecrawl/shared-types';
 
-const FNV_OFFSET = 0xcbf29ce484222325n;
-const FNV_PRIME = 0x100000001b3n;
-const MASK64 = (1n << 64n) - 1n;
+// FNV-1a 64-bit offset basis 0xcbf29ce484222325, split into halves. The prime
+// is 0x100000001b3 = 2^40 + 0x1b3.
+const FNV_OFFSET_HI = 0xcbf29ce4;
+const FNV_OFFSET_LO = 0x84222325;
+const FNV_PRIME_LO = 0x1b3;
 
-function fnv1a64(input: string): bigint {
-  let hash = FNV_OFFSET;
+/** FNV-1a over the UTF-16 code units; writes the hash to `out` as [high, low]. */
+function fnv1a64(input: string, out: Uint32Array): void {
+  let hi = FNV_OFFSET_HI;
+  let lo = FNV_OFFSET_LO;
   for (let i = 0; i < input.length; i++) {
-    hash ^= BigInt(input.charCodeAt(i));
-    hash = (hash * FNV_PRIME) & MASK64;
+    lo = (lo ^ input.charCodeAt(i)) >>> 0;
+    // hash * 0x1b3, low half in 16-bit steps so the carry stays exact …
+    const p0 = (lo & 0xffff) * FNV_PRIME_LO;
+    const p1 = (lo >>> 16) * FNV_PRIME_LO + (p0 >>> 16);
+    // … plus hash * 2^40, which reaches only the high half, as `lo << 8`.
+    hi = (Math.imul(hi, FNV_PRIME_LO) + (p1 >>> 16) + (lo << 8)) >>> 0;
+    lo = (((p1 & 0xffff) << 16) | (p0 & 0xffff)) >>> 0;
   }
-  return hash;
+  out[0] = hi;
+  out[1] = lo;
 }
 
 /** Hex helper — pads to 16 chars (64 bits) so DB rows are fixed-width. */
-function toHex64(n: bigint): string {
-  return n.toString(16).padStart(16, '0');
+function toHex64(hi: number, lo: number): string {
+  return (hi >>> 0).toString(16).padStart(8, '0') + (lo >>> 0).toString(16).padStart(8, '0');
 }
 
 const SHINGLE_SIZE = 3;
@@ -88,31 +100,35 @@ export function computeContentFingerprint(text: string): {
 
   // 64 signed accumulators, one per bit position.
   const v = new Int32Array(64);
+  const hash = new Uint32Array(2);
   for (const [shingle, freq] of shingleFreq) {
-    let h = fnv1a64(shingle);
+    fnv1a64(shingle, hash);
+    const hi = hash[0]!;
+    const lo = hash[1]!;
     // Use Math.log to dampen frequency dominance — a banner that repeats
     // 100× shouldn't drown out the body 1000× more than a single mention.
     const weight = 1 + Math.floor(Math.log2(freq + 1));
-    for (let bit = 0; bit < 64; bit++) {
-      if ((h & 1n) === 1n) v[bit]! += weight;
-      else v[bit]! -= weight;
-      h >>= 1n;
+    for (let bit = 0; bit < 32; bit++) {
+      v[bit]! += (lo >>> bit) & 1 ? weight : -weight;
+      v[bit + 32]! += (hi >>> bit) & 1 ? weight : -weight;
     }
   }
 
-  let sim = 0n;
-  for (let bit = 0; bit < 64; bit++) {
-    if (v[bit]! > 0) sim |= 1n << BigInt(bit);
+  let simHi = 0;
+  let simLo = 0;
+  for (let bit = 0; bit < 32; bit++) {
+    if (v[bit]! > 0) simLo |= 1 << bit;
+    if (v[bit + 32]! > 0) simHi |= 1 << bit;
   }
 
   // Exact content hash — same FNV-1a but over the full token stream so
   // identical body text always collides regardless of shingle order.
   // Cheap, deterministic, no native deps.
-  const exact = fnv1a64(tokens.join(' '));
+  fnv1a64(tokens.join(' '), hash);
 
   return {
-    simhash: toHex64(sim),
-    contentHash: toHex64(exact),
+    simhash: toHex64(simHi, simLo),
+    contentHash: toHex64(hash[0]!, hash[1]!),
     minhash: computeMinHash(shingleFreq.keys()),
   };
 }

@@ -124,6 +124,7 @@ export {
   postCrawlCompleteWebhook,
   postWebhookJson,
   postWebhookMessage,
+  type WebhookCounts,
   type WebhookPayload,
   type WebhookResult,
 } from './webhook.js';

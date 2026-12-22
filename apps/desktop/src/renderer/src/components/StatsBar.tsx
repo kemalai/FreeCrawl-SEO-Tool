@@ -130,6 +130,7 @@ const PHASES: Record<string, { key: string; en: string }> = {
   'post-crawl:soft-404-probe': { key: 'soft404', en: 'Soft 404 probe' },
   'post-crawl:performance-budget': { key: 'performanceBudget', en: 'Performance budget' },
   'post-crawl:materialise-issues': { key: 'issues', en: 'Computing issues' },
+  'post-crawl:webhook-counts': { key: 'issues', en: 'Computing issues' },
   'post-crawl:wal-checkpoint': { key: 'checkpoint', en: 'Flushing database' },
 };
 
